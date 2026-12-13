@@ -117,3 +117,35 @@ def test_files_search_and_issue_filter(window):
     assert fp.proxy.rowCount() == total
     state.filter_files.emit("gps")
     assert 0 < fp.proxy.rowCount() < total
+
+
+def test_movies_and_shows_card(window):
+    import shutil
+    from clarity.core import scan
+    win, state, root, before = window
+    ep = root / "Downloads" / "Breaking.Bad.S02E03.Bit.by.a.Dead.Bee.720p.mp4"
+    shutil.copy2(root / "Downloads" / "small version.mp4", ep)
+    scan.rescan_paths(state.db, str(root), [str(ep)])
+    state.library_changed.emit()
+    cp = win.library.pages["clean"]
+    win.library.show_page("clean")
+    cp.pick_profile("library")
+    assert cp.arrange.isVisible() and cp.arrange.isChecked()
+    assert not cp.custom.isEnabled() and not cp.dest_copy.isVisible()
+    cp.pick_profile("clean")
+    assert cp.dest_copy.isVisible() and not cp.arrange.isVisible()
+    cp.pick_profile("library")
+    plans = {}
+    cp._show_plan = lambda p: plans.update({os.path.basename(a): (b, c) for a, b, c in p})
+    cp.preview()
+    wait_until(lambda: plans)
+    what, change = plans[ep.name]
+    assert change and "Shows" in what and "S02E03" in what
+    assert plans["IMG_0001.MOV"][1] is False
+    cp.run()
+    wait_until(lambda: cp.job is None)
+    new = root / "Shows" / "Breaking Bad" / "Season 02" / "Breaking Bad - S02E03 - Bit by a Dead Bee.mp4"
+    assert new.exists() and not ep.exists()
+    assert (root / "Phone" / "IMG_0001.MOV").exists()
+    cp._undo()
+    assert ep.exists() and not (root / "Shows").exists()

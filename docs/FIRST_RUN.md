@@ -70,6 +70,11 @@ back where it was. Undo works the same way for renames and duplicate moves.
 | Compatibility | Converts older formats to MP4 so they play everywhere | Only old formats |
 | Space Saver | Shrinks big files to HEVC; keeps the result only if it saves real space | Yes |
 | Fix names only | Corrects wrong extensions and messy names | No |
+| Movies and shows | Names movies and episodes for Jellyfin and, if you like, sorts them into Movies and Shows folders | No |
+
+**Movies and shows** reads names like `Inception.2010.1080p.BluRay.x264` or `Show.S02E03.mkv`
+and season folders like `Season 1/03.mkv`. Press **Preview** first to see each new name; videos it
+can't place are left as they are. Undo puts every file and folder back.
 
 Clarity asks before any clean-up that re-encodes. **Settings** lets you choose your Intel
 graphics (Quick Sync) for faster re-encoding, and a slower scan that finds hidden damage.

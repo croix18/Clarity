@@ -8,7 +8,11 @@ A local video library cleaner for Windows. Pick a folder and Clarity:
 2. **Cleans** with a choice of profiles (Preservation, Clean, Private, Compatibility, Space Saver, Fix
    names only). Lossless unless you choose otherwise; every result is checked against the original
    before the original is set aside.
-3. **Finds duplicates**, exact and look-alike, shows them side by side and suggests which copy to keep.
+3. **Names movies and shows** the way Jellyfin expects, from what file and folder names already say:
+   `Movies/Inception (2010)/Inception (2010).mkv` and
+   `Shows/The Office (US)/Season 02/The Office (US) - S02E03 - The Fire.mkv`. Subtitles move with
+   their video. Nothing is looked up online, and home videos (IMG_, VID_, dated names) are left alone.
+4. **Finds duplicates**, exact and look-alike, shows them side by side and suggests which copy to keep.
    Extra copies go to a Quarantine folder, not the bin.
 
 Everything is journaled and can be undone. Nothing is deleted until you choose **Delete for good**.

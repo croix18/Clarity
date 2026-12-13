@@ -817,44 +817,81 @@ def rename_plan(path: str, real_format: str | None, tidy: bool = True, fix_ext: 
     return None if new == os.path.basename(path) else new
 
 
-def rename_files(db: Database, root: str, items: list[tuple[str, str]]) -> tuple[int, list[FileResult]]:
-    """items: (path, new_name). Journaled and undoable."""
+def rename_files(db: Database, root: str, items: list[tuple[str, str]], label: str = "Fix names",
+                 sidecars: dict[str, list[tuple[str, str]]] | None = None) -> tuple[int, list[FileResult]]:
+    """items: (path, new name or new absolute path). Journaled and undoable.
+    sidecars: for a video path, (subtitle path, suffix) pairs that follow it: Movie.en.srt -> New Name.en.srt.
+    Folders a move leaves empty are removed (undo puts them back)."""
     root = os.path.normpath(os.path.abspath(root))
     cur = db.execute("INSERT INTO batches(root_id, kind, label, created_at) VALUES (?,?,?,?)",
-                     (db.root_id(root), "rename", "Fix names", time.time()))
+                     (db.root_id(root), "rename", label, time.time()))
     batch_id = cur.lastrowid
     results = []
     claimed: set[str] = set()
-    for path, new_name in items:
-        try:
-            st = os.stat(path)
-        except OSError:
-            results.append(FileResult(path, "skipped", "The file is no longer there."))
-            continue
-        want = os.path.join(os.path.dirname(path), new_name)
+    left: set[str] = set()
+
+    def one(path: str, want: str, st: os.stat_result, summary: str) -> str:
         if os.path.normcase(want) == os.path.normcase(path):
             final = want  # case-only change
         else:
             final = unique_path(want, claimed)
         claimed.add(os.path.normcase(final))
-        op_id = _record_op(db, batch_id, "rename", path, st, "", final, {"summary": f"rename to “{os.path.basename(final)}”"})
+        op_id = _record_op(db, batch_id, "rename", path, st, "", final, {"summary": summary})
         try:
+            os.makedirs(os.path.dirname(final), exist_ok=True)
             if os.path.normcase(final) == os.path.normcase(path):
                 tmp = path + ".clarity-case"
                 os.rename(path, tmp)
                 os.rename(tmp, final)
             else:
                 os.rename(path, final)
-            _set_state(db, op_id, "done", out_size=st.st_size)
-            db.execute("UPDATE files SET path=?, name=?, rel_path=? WHERE path=?",
-                       (final, os.path.basename(final), os.path.relpath(final, root), path))
-            results.append(FileResult(path, "cleaned", "renamed", final))
         except OSError as e:
             _set_state(db, op_id, "failed", error=str(e))
+            raise
+        _set_state(db, op_id, "done", out_size=st.st_size)
+        if os.path.dirname(final) != os.path.dirname(path):
+            left.add(os.path.dirname(path))
+        return final
+
+    for path, new in items:
+        try:
+            st = os.stat(path)
+        except OSError:
+            results.append(FileResult(path, "skipped", "The file is no longer there."))
+            continue
+        want = new if os.path.isabs(new) else os.path.join(os.path.dirname(path), new)
+        rel = os.path.relpath(want, root)
+        try:
+            final = one(path, want, st, f"rename to “{rel}”" if os.sep in rel else f"rename to “{os.path.basename(want)}”")
+        except OSError as e:
             results.append(FileResult(path, "failed", _friendly_os_error(e)))
+            continue
+        db.execute("UPDATE files SET path=?, name=?, rel_path=? WHERE path=?",
+                   (final, os.path.basename(final), os.path.relpath(final, root), path))
+        results.append(FileResult(path, "cleaned", "renamed", final))
+        base = os.path.splitext(final)[0]
+        for sub, suffix in (sidecars or {}).get(path, []):
+            try:
+                one(sub, base + suffix, os.stat(sub), f"subtitles follow “{os.path.basename(final)}”")
+            except OSError:
+                pass  # a subtitle that won't move stays where it was; the video is already done
     db.execute("UPDATE batches SET finished_at=? WHERE id=?", (time.time(), batch_id))
+    for d in sorted(left, key=len, reverse=True):
+        _remove_empty_up_to(d, root)
     try:
         rescan_paths(db, root, [r.new_path for r in results if r.new_path])
     except Exception:
         pass
     return batch_id, results
+
+
+def _remove_empty_up_to(folder: str, root: str) -> None:
+    """Remove folder and its parents while they're empty, stopping at the library root."""
+    root = os.path.normcase(os.path.normpath(root))
+    d = os.path.normpath(folder)
+    while os.path.normcase(d) != root and os.path.normcase(d).startswith(root + os.sep):
+        try:
+            os.rmdir(d)  # only succeeds when empty
+        except OSError:
+            return
+        d = os.path.dirname(d)

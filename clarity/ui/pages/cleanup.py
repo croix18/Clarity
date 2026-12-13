@@ -10,11 +10,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QGridLayout, QHeaderView, QLabel, QProgressBar, QRadioButton, QScrollArea, QSpinBox,
                                QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from ...core import journal, report, sanitize
+from ...core import journal, naming, report, sanitize
 from ..widgets import Card, Collapsible, Job, button, confirm, hbox, info, label, restyle, start, vbox
 
-PROFILE_ORDER = ["preservation", "clean", "private", "compatibility", "space", "rename"]
+PROFILE_ORDER = ["preservation", "clean", "private", "compatibility", "space", "rename", "library"]
 RENAME_DESC = "Tidies messy names and fixes wrong extensions. The files themselves aren't rewritten."
+LIBRARY_DESC = "Names movies and episodes the way Jellyfin expects. Nothing is looked up online."
+NAMING = ("rename", "library")  # profiles that only rename or move
 
 
 class ProfileCard(Card):
@@ -88,6 +90,8 @@ class CleanupPage(QWidget):
         for i, key in enumerate(PROFILE_ORDER):
             if key == "rename":
                 title, desc = "Fix names only", RENAME_DESC
+            elif key == "library":
+                title, desc = "Movies and shows", LIBRARY_DESC
             else:
                 title, desc, _ = sanitize.PROFILES[key]
             c = ProfileCard(key, title, desc, self.pick_profile)
@@ -97,12 +101,18 @@ class CleanupPage(QWidget):
             grid.setColumnStretch(i, 1)
         col.addLayout(grid)
         col.addSpacing(12)
+        self.arrange = QCheckBox("Sort into Movies and Shows folders")
+        self.arrange.setChecked(bool(self.state.setting("library_arrange", True)))
+        self.arrange.toggled.connect(self._arrange_changed)
+        self.arrange.hide()
+        col.addWidget(self.arrange)
         self.custom = Collapsible("Customize")
         self._build_options(self.custom.body_lay)
         col.addWidget(self.custom)
         col.addSpacing(22)
 
-        col.addWidget(label("Where", "faint"))
+        self.where_label = label("Where", "faint")
+        col.addWidget(self.where_label)
         col.addSpacing(6)
         self.dest = QButtonGroup(self)
         self.dest_inplace = QRadioButton("Replace the originals. Each original is set aside until you delete it.")
@@ -218,7 +228,16 @@ class CleanupPage(QWidget):
         for w in (self.o_dates, self.o_loc, self.o_titles, self.o_chapters):
             w.setEnabled(meta != "keep")
         self.o_quality.setEnabled(self.o_video.currentData() != "copy")
-        self.custom.setEnabled(self.profile != "rename")
+        naming_only = self.profile in NAMING
+        self.custom.setEnabled(not naming_only)
+        self.custom.setVisible(not naming_only)
+        for w in (self.where_label, self.dest_inplace, self.dest_copy, self.dest_folder, self.dest_pick):
+            w.setVisible(not naming_only)
+        self.arrange.setVisible(self.profile == "library")
+
+    def _arrange_changed(self, on):
+        self.state.set_setting("library_arrange", bool(on))
+        self.plan_table.hide()
 
     def _read_options(self, *_):
         if getattr(self, "_loading", False):
@@ -239,7 +258,7 @@ class CleanupPage(QWidget):
         self.profile = key
         for k, c in self.cards.items():
             c.set_selected(k == key)
-        if key != "rename":
+        if key not in NAMING:
             self.opts = sanitize.profile(key)
             self._show_options()
         else:
@@ -302,7 +321,7 @@ class CleanupPage(QWidget):
         if not self.chosen and self.scope_chosen.isChecked():
             self.scope_all.setChecked(True)
         n = len(self._targets())
-        lossless = self.profile == "rename" or self.opts.lossless()
+        lossless = self.profile in NAMING or self.opts.lossless()
         self.summary.setText(f"{n:,} videos · " + ("no quality loss" if lossless else "re-encodes, so some quality changes"))
         self.go_btn.setEnabled(n > 0)
         self.preview_btn.setEnabled(n > 0)
@@ -314,7 +333,8 @@ class CleanupPage(QWidget):
         self.plan_table.setRowCount(0)
         self.preview_btn.setEnabled(False)
         self.summary.setText("Working out what will happen…")
-        start(Job(_plan_all, targets, self.profile, self.opts, self.state), on_done=self._show_plan,
+        start(Job(_plan_all, targets, self.profile, self.opts, self.state, self.arrange.isChecked()),
+              on_done=self._show_plan,
               on_failed=lambda m: self._update_counts())
 
     def _show_plan(self, plans):
@@ -354,15 +374,17 @@ class CleanupPage(QWidget):
         targets = self._targets()
         if not targets:
             return
-        out = self.out_dir if self.dest_copy.isChecked() else None
-        if self.dest_copy.isChecked() and not out:
+        out = self.out_dir if self.dest_copy.isChecked() and self.profile not in NAMING else None
+        if self.dest_copy.isChecked() and not out and self.profile not in NAMING:
             self._pick_out()
             return
         if self.profile == "rename":
             title = "Fix names"
+        elif self.profile == "library":
+            title = "Name movies and shows"
         else:
             title = sanitize.PROFILES[self.profile][0] + " clean-up"
-        if not self.opts.lossless() and self.profile != "rename" and not out:
+        if not self.opts.lossless() and self.profile not in NAMING and not out:
             if not confirm(self, "Re-encode videos?", f"{len(targets):,} videos will be re-encoded.",
                            "Start", detail="Re-encoding changes the picture slightly and takes a while. Each original "
                            "is set aside, not deleted, so you can undo."):
@@ -380,6 +402,9 @@ class CleanupPage(QWidget):
         _clear(self.result_box)
         if self.profile == "rename":
             self.job = start(Job(_rename_all, self.state, targets), on_done=self._done, on_failed=self._failed)
+        elif self.profile == "library":
+            self.job = start(Job(_library_all, self.state, targets, self.arrange.isChecked()), on_done=self._done,
+                             on_failed=self._failed)
         else:
             self.job = start(Job(_clean, self.state, targets, opts, self.profile, out), on_done=self._done,
                              on_progress=self._progress, on_failed=self._failed)
@@ -462,7 +487,7 @@ class CleanupPage(QWidget):
 
 # ---------------------------------------------------------------------------------------------------
 
-def _plan_all(targets, profile, opts, state, progress=None, cancel=None):
+def _plan_all(targets, profile, opts, state, arrange=True, progress=None, cancel=None):
     out = []
     statuses = {r["path"]: dict(r) for r in state.db.query(
         "SELECT path, status, real_format FROM files WHERE root_id=?", (state.root_id,))}
@@ -473,6 +498,15 @@ def _plan_all(targets, profile, opts, state, progress=None, cancel=None):
         if profile == "rename":
             new = sanitize.rename_plan(p, r.get("real_format"))
             out.append((p, f"Rename to “{new}”" if new else "Name is fine", bool(new)))
+            continue
+        if profile == "library":
+            new, what = naming.plan(p, state.root, arrange)
+            if new:
+                what += f" · becomes “{os.path.relpath(new, state.root)}”"
+                subs = naming.sidecars(p)
+                if subs:
+                    what += " · its subtitles move too" if len(subs) == 1 else f" · its {len(subs)} subtitle files move too"
+            out.append((p, what, bool(new)))
             continue
         plan = sanitize.plan_file(p, opts, r.get("status"))
         if plan.skip:
@@ -499,6 +533,10 @@ def _rename_all(state, targets, progress=None, cancel=None):
         if new:
             items.append((p, new))
     return sanitize.rename_files(state.db, state.root, items)
+
+
+def _library_all(state, targets, arrange=True, progress=None, cancel=None):
+    return naming.organize(state.db, state.root, targets, arrange)
 
 
 def _combo(items):

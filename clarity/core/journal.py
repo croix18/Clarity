@@ -156,6 +156,7 @@ def undo_batch(db: Database, batch_id: int) -> list[str]:
     label = batch_label() + " (undo)"
     notes = []
     touched = []
+    emptied: set[str] = set()
     for op in reversed(batch_ops(db, batch_id)):
         if op["state"] != "done":
             continue
@@ -179,8 +180,11 @@ def undo_batch(db: Database, batch_id: int) -> list[str]:
             elif op["kind"] == "rename":
                 if _exists(final):
                     dest = src if not _exists(src) else _alt(src)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
                     os.rename(final, dest)
                     touched += [dest, final]
+                    if root and os.path.dirname(final) != os.path.dirname(dest):
+                        emptied.add(os.path.dirname(final))
             elif op["kind"] == "quarantine":
                 if _exists(held):
                     dest = src if not _exists(src) else _alt(src)
@@ -203,6 +207,9 @@ def undo_batch(db: Database, batch_id: int) -> list[str]:
             pass
         for folder in (HOLDING_DIR, QUARANTINE_DIR):
             remove_empty_dirs(os.path.join(root, folder))
+        from .sanitize import _remove_empty_up_to
+        for d in sorted(emptied, key=len, reverse=True):
+            _remove_empty_up_to(d, root)
     return notes
 
 
