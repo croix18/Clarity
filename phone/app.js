@@ -1,0 +1,275 @@
+// Clarity for phones: the screen. All work happens in this page; nothing is uploaded.
+import { analyze, clean, summarize, PROFILES, CATEGORY_LABEL } from "./mp4.js";
+
+const $ = (s) => document.querySelector(s);
+const state = { items: [], profile: localStorage.getItem("clarity-profile") || "private", busy: false };
+if (!PROFILES[state.profile]) state.profile = "private";
+let nextId = 1;
+
+const SAYS = {
+  private: "Removes location, device, owner, dates, titles and every other detail.",
+  clean: "Removes the device and owner. Keeps location, date and titles.",
+  location: "Removes only where it was filmed.",
+};
+
+// ---------------------------------------------------------------- appearance
+
+const THEMES = ["system", "light", "dark"];
+const THEME_ICON = {
+  system: "M12 2.75a9.25 9.25 0 1 0 0 18.5 9.25 9.25 0 0 0 0-18.5Zm0 1.6v15.3a7.65 7.65 0 0 1 0-15.3Z",
+  light: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5.25a.9.9 0 0 1 .9.9v1.7a.9.9 0 1 1-1.8 0v-1.7a.9.9 0 0 1 .9-.9Zm0 17.9a.9.9 0 0 1 .9.9v1.7a.9.9 0 1 1-1.8 0v-1.7a.9.9 0 0 1 .9-.9ZM22.25 12a.9.9 0 0 1-.9.9h-1.7a.9.9 0 1 1 0-1.8h1.7a.9.9 0 0 1 .9.9ZM4.35 12a.9.9 0 0 1-.9.9h-1.7a.9.9 0 1 1 0-1.8h1.7a.9.9 0 0 1 .9.9Zm14.9-7.25a.9.9 0 0 1 0 1.27l-1.2 1.2a.9.9 0 1 1-1.27-1.27l1.2-1.2a.9.9 0 0 1 1.27 0ZM7.22 16.78a.9.9 0 0 1 0 1.27l-1.2 1.2a.9.9 0 1 1-1.27-1.27l1.2-1.2a.9.9 0 0 1 1.27 0Zm12.03 2.47a.9.9 0 0 1-1.27 0l-1.2-1.2a.9.9 0 1 1 1.27-1.27l1.2 1.2a.9.9 0 0 1 0 1.27ZM7.22 7.22a.9.9 0 0 1-1.27 0l-1.2-1.2a.9.9 0 0 1 1.27-1.27l1.2 1.2a.9.9 0 0 1 0 1.27Z",
+  dark: "M20.6 14.6A8.6 8.6 0 0 1 9.4 3.4a.75.75 0 0 0-.98-.9A9.75 9.75 0 1 0 21.5 15.58a.75.75 0 0 0-.9-.98Z",
+};
+const THEME_NAME = { system: "follow the phone", light: "light", dark: "dark" };
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+
+function applyTheme() {
+  const pref = localStorage.getItem("clarity-theme") || "system";
+  const dark = pref === "dark" || (pref === "system" && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("#theme-icon").setAttribute("d", THEME_ICON[pref]);
+  $("#theme").setAttribute("aria-label", `Appearance: ${THEME_NAME[pref]}`);
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = dark ? "#000000" : "#FBF7EE";
+}
+
+// ---------------------------------------------------------------- helpers
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  return e;
+}
+
+function size(n) {
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function niceValue(f) {
+  const v = f.value;
+  if (v == null || v === "") return "";
+  if (f.category === "location") {
+    const m = /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)/.exec(v.trim());
+    if (m) return `${(+m[1]).toFixed(4)}, ${(+m[2]).toFixed(4)}`;
+  }
+  if (f.category === "dates") {
+    const d = new Date(v.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+    if (!isNaN(d) && d.getUTCFullYear() > 1904) return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+  return v.length > 80 ? `${v.slice(0, 77)}…` : v;
+}
+
+const drops = () => new Set(PROFILES[state.profile].remove);
+const toRemove = (item) => item.info.findings.filter((f) => drops().has(f.category));
+
+function mimeFor(file) {
+  if (file.type) return file.type;
+  return /\.mov$/i.test(file.name) ? "video/quicktime" : /\.3gp$/i.test(file.name) ? "video/3gpp" : "video/mp4";
+}
+
+const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const canShareFiles = (files) => !!(navigator.canShare && navigator.canShare({ files }));
+
+// ---------------------------------------------------------------- files in
+
+async function addFiles(fileList) {
+  const added = [...fileList].map((file) => ({ id: nextId++, file, status: "reading" }));
+  state.items.push(...added);
+  render();
+  for (const item of added) {
+    try {
+      item.info = await analyze(item.file);
+      item.status = item.info.ok ? "ready" : "unsupported";
+    } catch (e) {
+      item.info = { ok: false, error: "Couldn't read this video." };
+      item.status = "unsupported";
+    }
+    render();
+  }
+}
+
+// ---------------------------------------------------------------- cleaning
+
+async function cleanAll() {
+  if (state.busy) return;
+  state.busy = true;
+  const todo = state.items.filter((i) => i.status === "ready" && toRemove(i).length);
+  for (const item of todo) {
+    item.status = "cleaning";
+    render();
+    await new Promise((r) => setTimeout(r, 30)); // let the screen update
+    try {
+      const res = await clean(item.file, state.profile, item.info);
+      item.result = res;
+      item.out = new File([res.blob], item.file.name, { type: mimeFor(item.file), lastModified: Date.now() });
+      item.status = "done";
+    } catch (e) {
+      item.status = "error";
+      item.error = e.message || "Something went wrong.";
+    }
+    render();
+  }
+  state.busy = false;
+  render();
+  if (todo.length) $("#list").lastElementChild?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+}
+
+function download(file) {
+  const url = URL.createObjectURL(file);
+  const a = el("a", { href: url, download: file.name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function save(files) {
+  if (isApple() && canShareFiles(files)) {
+    try {
+      await navigator.share({ files });
+    } catch (e) {
+      if (e.name !== "AbortError") alert("Couldn't open the share sheet. Try saving one video at a time.");
+    }
+    return;
+  }
+  for (const f of files) {
+    download(f);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+}
+
+async function share(file) {
+  try { await navigator.share({ files: [file] }); } catch (e) { /* closed */ }
+}
+
+function resetResults() {
+  for (const i of state.items) {
+    if (i.status === "done" || i.status === "error") {
+      i.status = "ready"; i.result = null; i.out = null; i.error = null;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- screen
+
+const CHEVRON = () => {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "chev"); s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", "M6 9l6 6 6-6"); s.append(p);
+  return s;
+};
+
+function findingsBlock(findings, removing, done) {
+  const groups = summarize(findings);
+  const chips = groups.map((g) => {
+    const gone = removing.has(g.category);
+    return el("span", { class: `chip ${gone ? (done ? "gone" : "") : "kept"}` },
+      g.label, g.items.length > 1 ? el("span", { class: "n" }, String(g.items.length)) : null);
+  });
+  const rows = findings.map((f) => el("li", { class: removing.has(f.category) ? "" : "kept" },
+    el("span", { class: "k" }, f.label), el("span", { class: "v" }, niceValue(f))));
+  return el("details", { class: "found" }, el("summary", {}, chips, CHEVRON()), el("ul", { class: "details" }, rows));
+}
+
+function itemView(item) {
+  const top = el("div", { class: "item-top" },
+    el("span", { class: "item-name" }, item.file.name), el("span", { class: "item-size" }, size(item.file.size)));
+  const li = el("li", { class: "item", "data-id": item.id }, top);
+  const removing = drops();
+
+  if (item.status === "reading") {
+    li.append(el("div", { class: "progress" }, el("div")));
+  } else if (item.status === "unsupported") {
+    li.append(el("div", { class: "item-state error" }, item.info.error));
+  } else if (item.status === "ready" || item.status === "cleaning") {
+    const n = toRemove(item).length;
+    if (!item.info.findings.length) li.append(el("div", { class: "item-state" }, "Nothing hidden in this video."));
+    else if (!n) li.append(el("div", { class: "item-state" }, "Nothing to remove with this choice."));
+    if (item.info.findings.length) li.append(findingsBlock(item.info.findings, removing, false));
+    if (item.status === "cleaning") li.append(el("div", { class: "progress" }, el("div")));
+  } else if (item.status === "done") {
+    li.append(el("div", { class: "item-state ok" }, "Cleaned and checked"));
+    li.append(findingsBlock(item.info.findings, removing, true));
+    for (const note of item.result.notes) li.append(el("div", { class: "item-state" }, note));
+    const actions = el("div", { class: "item-actions" },
+      el("button", { class: "primary", type: "button", onclick: () => save([item.out]) }, "Save"));
+    if (!isApple() && canShareFiles([item.out])) {
+      actions.append(el("button", { class: "secondary", type: "button", onclick: () => share(item.out) }, "Share"));
+    }
+    li.append(actions);
+  } else if (item.status === "error") {
+    li.append(el("div", { class: "item-state error" }, `Not cleaned. ${item.error}`));
+    li.append(el("div", { class: "item-state" }, "Your original is unchanged."));
+  }
+  return li;
+}
+
+function render() {
+  const has = state.items.length > 0;
+  $("#start").hidden = has;
+  $("#work").hidden = !has;
+  for (const b of document.querySelectorAll(".profiles button")) {
+    b.setAttribute("aria-checked", String(b.dataset.profile === state.profile));
+    b.disabled = state.busy;
+  }
+  $("#profile-says").textContent = SAYS[state.profile];
+
+  // Keep open/closed detail panels as they were.
+  const open = new Set([...document.querySelectorAll(".item")].filter((li) => li.querySelector("details[open]")).map((li) => li.dataset.id));
+  $("#list").replaceChildren(...state.items.map(itemView));
+  for (const li of document.querySelectorAll(".item")) if (open.has(li.dataset.id)) li.querySelector("details")?.setAttribute("open", "");
+
+  const ready = state.items.filter((i) => i.status === "ready" && toRemove(i).length).length;
+  const done = state.items.filter((i) => i.status === "done");
+  const go = $("#go");
+  go.hidden = !ready && done.length > 0 && !state.busy;
+  go.disabled = !ready || state.busy || state.items.some((i) => i.status === "reading");
+  go.textContent = state.busy ? "Cleaning…" : ready === 1 ? "Clean 1 video" : ready ? `Clean ${ready} videos` : "Clean";
+  const saveAll = $("#save-all");
+  saveAll.hidden = done.length < 2 || state.busy;
+  saveAll.textContent = `Save all ${done.length}`;
+  $("#clear").disabled = state.busy;
+}
+
+// ---------------------------------------------------------------- wiring
+
+$("#pick").addEventListener("change", (e) => {
+  if (e.target.files.length) addFiles(e.target.files);
+  e.target.value = "";
+});
+for (const b of document.querySelectorAll(".profiles button")) {
+  b.addEventListener("click", () => {
+    if (state.busy || state.profile === b.dataset.profile) return;
+    state.profile = b.dataset.profile;
+    localStorage.setItem("clarity-profile", state.profile);
+    resetResults();
+    render();
+  });
+}
+$("#go").addEventListener("click", cleanAll);
+$("#save-all").addEventListener("click", () => save(state.items.filter((i) => i.status === "done").map((i) => i.out)));
+$("#clear").addEventListener("click", () => { state.items = []; render(); });
+$("#theme").addEventListener("click", () => {
+  const cur = localStorage.getItem("clarity-theme") || "system";
+  localStorage.setItem("clarity-theme", THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length]);
+  applyTheme();
+});
+darkQuery.addEventListener?.("change", applyTheme);
+$("#about").addEventListener("click", () => $("#about-sheet").showModal());
+
+applyTheme();
+render();
+
+if ("serviceWorker" in navigator && isSecureContext) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+// For the tests.
+window.__clarity = { state, addFiles, cleanAll, render };

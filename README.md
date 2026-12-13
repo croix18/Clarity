@@ -16,6 +16,9 @@ Clarity never uses the network.
 
 - First run: [docs/FIRST_RUN.md](docs/FIRST_RUN.md)
 - Windows build: [packaging/README.md](packaging/README.md)
+- Phone app: [phone/README.md](phone/README.md). A web app that removes location, device and other
+  details from videos on an iPhone or Android phone, with the same Private, Clean and No location
+  rules, without uploading anything.
 
 ## Running from source
 

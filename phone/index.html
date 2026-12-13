@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'self'">
+  <meta name="referrer" content="no-referrer">
+  <title>Clarity</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/favicon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#FBF7EE" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Clarity">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <h1>Clarity</h1>
+    <div class="bar-actions">
+      <button id="theme" class="icon-btn" type="button" aria-label="Appearance: follow the phone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="theme-icon" d=""/></svg>
+      </button>
+      <button id="about" class="icon-btn" type="button" aria-label="About Clarity">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.25" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.5v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.1" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="start" class="start">
+      <label class="primary big" for="pick">Choose videos</label>
+      <input id="pick" type="file" accept="video/*,.mov,.mp4,.m4v,.3gp" multiple hidden>
+    </section>
+
+    <section id="work" hidden>
+      <div class="profiles" role="radiogroup" aria-label="What to remove">
+        <button type="button" role="radio" data-profile="private" aria-checked="true">Private</button>
+        <button type="button" role="radio" data-profile="clean" aria-checked="false">Clean</button>
+        <button type="button" role="radio" data-profile="location" aria-checked="false">No location</button>
+      </div>
+      <p id="profile-says" class="says"></p>
+
+      <ul id="list" class="list"></ul>
+
+      <div class="actions">
+        <button id="go" class="primary" type="button">Clean</button>
+        <button id="save-all" class="primary" type="button" hidden>Save all</button>
+        <div class="row">
+          <label class="secondary" for="pick">Add videos</label>
+          <button id="clear" class="secondary" type="button">Start over</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="about-sheet" class="sheet">
+    <form method="dialog">
+      <h2>About Clarity</h2>
+      <p>Clarity removes the details a phone hides inside a video: where it was filmed, which phone made it, who it belongs to, when it was recorded, and any title or notes.</p>
+      <p>Everything happens on this phone. Your videos are never uploaded, and Clarity works with no connection.</p>
+      <p>The picture and sound are copied exactly, not re-encoded, so a cleaned video looks and sounds the same. Your original is left as it is; save the cleaned copy, then delete the original yourself if you want to.</p>
+      <h3>Profiles</h3>
+      <dl>
+        <dt>Private</dt><dd>Removes location, device, owner, dates, titles and every other detail.</dd>
+        <dt>Clean</dt><dd>Removes the device and owner. Keeps location, date and titles.</dd>
+        <dt>No location</dt><dd>Removes only where it was filmed.</dd>
+      </dl>
+      <h3>Keep it on your home screen</h3>
+      <p><b>iPhone:</b> in Safari, tap Share, then Add to Home Screen.<br><b>Android:</b> in Chrome, tap the menu, then Install app or Add to Home screen.</p>
+      <h3>Good to know</h3>
+      <p>Clarity cleans MP4, MOV and 3GP videos, which is what phones record. A file name such as VID_20240812_101500 still shows the date; Clarity names the copy after the original. When you save to Photos, the phone may add today's date as the date it was saved.</p>
+      <button class="primary" value="close">Done</button>
+    </form>
+  </dialog>
+</body>
+</html>

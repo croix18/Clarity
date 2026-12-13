@@ -1,0 +1,12 @@
+{
+  "name": "clarity-phone",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "fixtures": "test/make-fixtures.sh",
+    "test": "node --test test/mp4.test.mjs && node test/ui.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^26.0.0"
+  }
+}

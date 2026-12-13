@@ -4,3 +4,5 @@ __pycache__/
 dist/
 build-inputs/
 *.log
+node_modules/
+phone/test/fixtures/
