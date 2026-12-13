@@ -26,13 +26,13 @@ exiftool -q -overwrite_original -XMP-exif:GPSLatitude=40.7484 -XMP-exif:GPSLatit
 # 2. Android-style MP4: QuickTime udta strings (©xyz location, make, model, author, title, comment).
 ffmpeg -loglevel error -y "${src[@]}" "${enc[@]}" \
   -metadata location="+40.7484-073.9857/" -metadata make=samsung -metadata model=SM-S918B \
-  -metadata author="Croix S" -metadata title="Park" -metadata comment="first try" \
+  -metadata author="Sam Rivera" -metadata title="Park" -metadata comment="first try" \
   -metadata creation_time=2024-08-12T14:15:00Z \
   -f mov android.mp4
 
 # 3. Same as 2, index at the front (how apps write "fast start" files), as a real .mp4 muxer file.
 ffmpeg -loglevel error -y "${src[@]}" "${enc[@]}" -movflags +faststart \
-  -metadata title="Park" -metadata artist="Croix S" -metadata creation_time=2024-08-12T14:15:00Z \
+  -metadata title="Park" -metadata artist="Sam Rivera" -metadata creation_time=2024-08-12T14:15:00Z \
   faststart.mp4
 exiftool -q -overwrite_original -Keys:Make=Google -Keys:Model="Pixel 8" \
   -UserData:GPSCoordinates="40.7484 N, 73.9857 W" faststart.mp4 || true

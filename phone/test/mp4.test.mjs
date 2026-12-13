@@ -154,8 +154,8 @@ test("sample positions match ffprobe's packet positions", async () => {
   }
 });
 
-const real = "/home/user/lib/Phone/IMG_0412.MOV";
-test("a real-world iPhone-style sample", { skip: !existsSync(real) }, async () => {
+const real = process.env.CLARITY_SAMPLE_MOV || "";
+test("a sample video of your own (set CLARITY_SAMPLE_MOV)", { skip: !real || !existsSync(real) }, async () => {
   const blob = await openAsBlob(real);
   const res = await clean(blob, "private");
   const out = join(work, "real.mov");
