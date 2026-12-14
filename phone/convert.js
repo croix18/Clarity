@@ -424,6 +424,23 @@ const u16 = (n) => be(n & 0xffff, 2);
 const u32 = (n) => be(n >>> 0, 4);
 const u64 = (n) => be(n, 8);
 const fourcc = (s) => UTF8.encode(s);
+// Whole tables as one array each: a movie has hundreds of thousands of samples, too many for one small array apiece.
+function packed(values, width) {
+  const out = new Uint8Array(values.length * width);
+  const dv = new DataView(out.buffer);
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (width === 8) { dv.setUint32(i * 8, Math.floor(v / 0x100000000)); dv.setUint32(i * 8 + 4, v >>> 0); }
+    else dv.setUint32(i * 4, v >>> 0);
+  }
+  return out;
+}
+const pairs = (list) => packed(list.flat(), 4);
+function lowest(values) {
+  let m = Infinity;
+  for (const v of values) if (v < m) m = v;
+  return m;
+}
 function cat(parts) {
   const flat = parts.flat(Infinity);
   const len = flat.reduce((a, p) => a + p.length, 0);
@@ -518,21 +535,21 @@ function trak(t, movieScale, offsets) {
   const sttsRuns = runs(t.deltas);
   const tables = [
     full("stsd", 0, 0, u32(1), sampleEntry(t)),
-    full("stts", 0, 0, u32(sttsRuns.length), sttsRuns.map(([c, v]) => [u32(c), u32(v)])),
+    full("stts", 0, 0, u32(sttsRuns.length), pairs(sttsRuns)),
   ];
   if (t.ctts && t.ctts.some((v) => v !== 0)) {
     const cr = runs(t.ctts);
-    tables.push(full("ctts", 0, 0, u32(cr.length), cr.map(([c, v]) => [u32(c), u32(v)])));
+    tables.push(full("ctts", 0, 0, u32(cr.length), pairs(cr)));
   }
   if (isVideo && t.keys.some((k) => !k)) {
     const list = [];
-    t.keys.forEach((k, i) => { if (k) list.push(u32(i + 1)); });
-    tables.push(full("stss", 0, 0, u32(list.length), list));
+    t.keys.forEach((k, i) => { if (k) list.push(i + 1); });
+    tables.push(full("stss", 0, 0, u32(list.length), packed(list, 4)));
   }
   tables.push(full("stsc", 0, 0, u32(1), u32(1), u32(1), u32(1)));
   const same = t.sizes.every((s) => s === t.sizes[0]);
-  tables.push(same ? full("stsz", 0, 0, u32(t.sizes[0] || 0), u32(n)) : full("stsz", 0, 0, u32(0), u32(n), t.sizes.map(u32)));
-  tables.push(full("co64", 0, 0, u32(n), offsets.map(u64)));
+  tables.push(same ? full("stsz", 0, 0, u32(t.sizes[0] || 0), u32(n)) : full("stsz", 0, 0, u32(0), u32(n), packed(t.sizes, 4)));
+  tables.push(full("co64", 0, 0, u32(n), packed(offsets, 8)));
   const minf = box("minf", mhd, dinf, box("stbl", tables));
   return box("trak", tkhd, edts, box("mdia", mdhd, hdlr, minf));
 }
@@ -555,7 +572,7 @@ function videoTiming(times, defaultDuration, scale) {
   let timescale, units;
   const match = frameNs && RATES.find(([num, den]) => Math.abs(frameNs - 1e9 * den / num) < 1e9 * den / num * 0.004);
   // Times are snapped to the frame grid, counted from the first frame (an MKV keeps them to the millisecond).
-  const first = Math.min(...secs);
+  const first = lowest(secs);
   if (match) {
     const [num, den] = match;
     timescale = num;
