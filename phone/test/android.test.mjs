@@ -163,5 +163,25 @@ assert.ok(fake.oldWay);
 assert.ok(saved["phone.mkv"].equals(Buffer.from(await w.__clarity.state.items[0].out.arrayBuffer())));
 assert.match(document.querySelector(".item").textContent, /Saved to Movies › Clarity/);
 
+// Convert to MP4 adds a second card; saving it copies the picture and sound straight from the original MKV.
+fake.noSource = false;
+fake.oldWay = false;
+const convertBtn = [...document.querySelectorAll(".item-actions button")].find((b) => b.textContent === "Convert to MP4");
+assert.ok(convertBtn, "an MKV offers Convert to MP4");
+convertBtn.click();
+await tick(400);
+const cards = document.querySelectorAll("#list .item");
+assert.equal(cards.length, 2);
+assert.equal(cards[1].querySelector(".item-name").textContent, "phone.mp4");
+assert.match(cards[1].textContent, /Converted to MP4/);
+assert.ok(![...cards[0].querySelectorAll("button")].some((b) => b.textContent === "Convert to MP4"), "no second conversion");
+cards[1].querySelector(".item-actions .primary").click();
+await tick(300);
+const conv = w.__clarity.state.items[1];
+assert.equal(fake.mimes["phone.mp4"], "video/mp4");
+assert.ok(saved["phone.mp4"].equals(Buffer.from(await conv.out.arrayBuffer())));
+assert.ok(!fake.oldWay, "saved by the app from the original MKV");
+assert.match(document.querySelectorAll("#list .item")[1].textContent, /Saved to Movies › Clarity/);
+
 assert.deepEqual(errors, []);
 console.log("Android page OK");

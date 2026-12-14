@@ -12,7 +12,9 @@ A local video library cleaner for Windows. Pick a folder and Clarity:
    `Movies/Inception (2010)/Inception (2010).mkv` and
    `Shows/The Office (US)/Season 02/The Office (US) - S02E03 - The Fire.mkv`. Subtitles move with
    their video. Nothing is looked up online, and home videos (IMG_, VID_, dated names) are left alone.
-4. **Finds duplicates**, exact and look-alike, shows them side by side and suggests which copy to keep.
+4. **Converts to MP4**: puts MKV and other videos into MP4 without touching the picture. Sound MP4 can't hold
+   (DTS, TrueHD) becomes AAC, text subtitles come along, and picture subtitles are left out and named.
+5. **Finds duplicates**, exact and look-alike, shows them side by side and suggests which copy to keep.
    Extra copies go to a Quarantine folder, not the bin.
 
 Everything is journaled and can be undone. Nothing is deleted until you choose **Delete for good**.
@@ -22,7 +24,7 @@ Clarity never uses the network.
 - Windows build: [packaging/README.md](packaging/README.md)
 - Phone app: [phone/README.md](phone/README.md). A web app that removes location, device and other
   details from videos on an iPhone or Android phone, with the same Private, Clean and No location
-  rules, without uploading anything.
+  rules, without uploading anything, and converts MKV to MP4 without re-encoding.
 - Android app: [android/README.md](android/README.md). The phone cleaner plus naming and sorting of
   movies and shows in a folder you choose, with Undo. GitHub builds the APK.
 

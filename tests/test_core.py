@@ -257,3 +257,57 @@ def test_interrupted_quarantine_recovers(scanned, library):
     journal.recover(scanned)
     op = scanned.one("SELECT * FROM operations WHERE kind='quarantine'")
     assert op["state"] == "done" and os.path.exists(op["held_path"])
+
+
+# --- Convert to MP4 ---------------------------------------------------------------------------------
+
+def _ff(*args):
+    subprocess.run([find_tool("ffmpeg"), "-nostdin", "-v", "error", "-y", *map(str, args)], check=True)
+
+
+def _probe(path, what="stream=codec_name"):
+    return subprocess.run([find_tool("ffprobe"), "-v", "error", "-show_entries", what, "-of", "csv=p=0", str(path)],
+                          capture_output=True, text=True).stdout.replace(",", " ").split()
+
+
+def _frames(path, m):
+    out = subprocess.run([find_tool("ffmpeg"), "-v", "error", "-i", str(path), "-map", m, "-c", "copy", "-f", "framemd5", "-"],
+                         capture_output=True, text=True, check=True).stdout
+    return [",".join(x.split(",")[4:6]).strip() for x in out.splitlines() if x and not x.startswith("#")]
+
+
+def test_convert_to_mp4_copies_the_picture_and_fixes_the_sound(db, library, tmp_path):
+    movies = library / "Movies"
+    movies.mkdir()
+    srt = tmp_path / "s.srt"
+    srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nHello\n")
+    mkv = movies / "Night Film (2019).mkv"
+    _ff("-f", "lavfi", "-t", 3, "-i", "testsrc2=s=320x240:r=24", "-f", "lavfi", "-t", 3, "-i", "sine=f=440:sample_rate=48000",
+        "-i", srt, "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s",
+        "-c:v", "libx264", "-preset", "veryfast", "-bf", "2", "-c:a:0", "ac3", "-c:a:1", "dca", "-strict", "-2",
+        "-c:s", "srt", "-metadata:s:a:1", "language=fre", "-metadata", "title=Night Film", mkv)
+    original = sha(mkv)
+    picture = _frames(mkv, "0:v")
+    scan.scan(db, str(library))
+    batch, res = _clean(db, library, ["Night Film (2019).mkv"], "mp4")
+    assert res[0].outcome == "cleaned", res[0].message
+    out = res[0].new_path
+    assert out.endswith("Night Film (2019).mp4")
+    assert _probe(out) == ["h264", "ac3", "aac", "mov_text"]
+    assert _frames(out, "0:v") == picture                     # the picture is copied, frame for frame
+    assert _frames(out, "0:a:0") == _frames(next(library.rglob("Night Film (2019).mkv")), "0:a:0")
+    assert "Night Film" in " ".join(_probe(out, "format_tags=title"))   # Convert keeps the details
+    held = [p for p in tree(library / HOLDING_DIR) if p.endswith(".mkv")]
+    assert held and sha(library / HOLDING_DIR / held[0]) == original
+    assert journal.undo_batch(db, batch) == []
+    assert sha(mkv) == original and not (movies / "Night Film (2019).mp4").exists()
+
+
+def test_convert_to_mp4_explains_what_it_leaves_alone(db, library):
+    _ff("-f", "lavfi", "-t", 1, "-i", "testsrc2=s=160x120:r=15", "-c:v", "libvpx", "-b:v", "200k", library / "clip.webm")
+    scan.scan(db, str(library))
+    paths = {r["name"]: r["path"] for r in db.query("SELECT path, name FROM files")}
+    opts = sanitize.profile("mp4")
+    assert "Compatibility" in sanitize.plan_file(paths["clip.webm"], opts).skip
+    assert sanitize.plan_file(paths["été 日本.mp4"], opts).skip == "Already MP4."
+    assert sanitize.plan_file(paths["really mkv.mp4"], opts).out_fmt == "mp4"   # an MKV with the wrong extension

@@ -12,7 +12,7 @@ const TEXT = new TextDecoder("utf-8", { fatal: false });
 const LIMIT = 64 * 1024 * 1024;
 
 // Element IDs, with their length marker, as numbers.
-const ID = {
+export const ID = {
   EBML: 0x1a45dfa3, DocType: 0x4282, Segment: 0x18538067,
   SeekHead: 0x114d9b74, Info: 0x1549a966, Tracks: 0x1654ae6b, Cluster: 0x1f43b675, Cues: 0x1c53bb6b,
   Attachments: 0x1941a469, Chapters: 0x1043a770, Tags: 0x1254c367, Void: 0xec, CRC: 0xbf,
@@ -22,7 +22,7 @@ const ID = {
   Tag: 0x7373, Targets: 0x63c0, SimpleTag: 0x67c8, TagName: 0x45a3, TagString: 0x4487, TagBinary: 0x4485,
   AttachedFile: 0x61a7, FileName: 0x466e, FileMediaType: 0x4660, FileData: 0x465c,
 };
-const LEVEL1 = new Set([ID.SeekHead, ID.Info, ID.Tracks, ID.Cluster, ID.Cues, ID.Attachments, ID.Chapters, ID.Tags,
+export const LEVEL1 = new Set([ID.SeekHead, ID.Info, ID.Tracks, ID.Cluster, ID.Cues, ID.Attachments, ID.Chapters, ID.Tags,
   ID.Void, ID.CRC, ID.EBML, ID.Segment]);
 // Master elements whose CRC-32, if they have one, is worked out again after a change.
 const MASTERS = new Set([ID.Info, ID.Tracks, ID.Tags, ID.Attachments, ID.AttachedFile, ID.TrackEntry, ID.Tag, ID.Targets, ID.SimpleTag,
@@ -46,7 +46,7 @@ function readId(b, o) {
 }
 
 /** A size at o: {size, len, unknown} or null. */
-function readSize(b, o) {
+export function readSize(b, o) {
   const first = b[o];
   if (first === undefined || first === 0) return null;
   const len = Math.clz32(first) - 23;   // 1 to 8
@@ -60,7 +60,7 @@ function readSize(b, o) {
   return { size: v, len, unknown: allOnes };
 }
 
-function header(b, o) {
+export function header(b, o) {
   const id = readId(b, o);
   if (!id) return null;
   const sz = readSize(b, o + id.len);
@@ -69,7 +69,7 @@ function header(b, o) {
 }
 
 /** The children of an in-memory element's data, from start to end. */
-function children(b, start, end) {
+export function children(b, start, end) {
   const out = [];
   let o = start;
   while (o < end) {
@@ -83,8 +83,8 @@ function children(b, start, end) {
   return out;
 }
 
-const str = (b, n) => TEXT.decode(b.subarray(n.data, n.end)).replace(/\0+$/, "").trim();
-const uint = (b, n) => { let v = 0; for (let i = n.data; i < n.end; i++) v = v * 256 + b[i]; return v; };
+export const str = (b, n) => TEXT.decode(b.subarray(n.data, n.end)).replace(/\0+$/, "").trim();
+export const uint = (b, n) => { let v = 0; for (let i = n.data; i < n.end; i++) v = v * 256 + b[i]; return v; };
 
 /** A Void element exactly len bytes long, its data zeroed. */
 export function voidElement(len) {
@@ -142,8 +142,8 @@ const WINDOW = 1 << 20;
  * Reads parts of the file. A movie can be gigabytes, so it is never read whole: the start comes in one
  * 1 MB read, and a jump elsewhere reads only the few bytes it needs.
  */
-class Reader {
-  constructor(blob) { this.blob = blob; this.at = 0; this.buf = new Uint8Array(0); this.reads = 0; }
+export class Reader {
+  constructor(blob, windowSize = WINDOW) { this.blob = blob; this.at = 0; this.buf = new Uint8Array(0); this.reads = 0; this.window = windowSize; }
   async load(pos, len) {
     this.reads++;
     return new Uint8Array(await this.blob.slice(pos, Math.min(this.blob.size, pos + len)).arrayBuffer());
@@ -153,7 +153,7 @@ class Reader {
   async bytes(pos, len) {
     if (!this.has(pos, len)) {
       this.at = pos;
-      this.buf = await this.load(pos, Math.max(len, WINDOW));
+      this.buf = await this.load(pos, Math.max(len, this.window));
     }
     return this.buf.subarray(pos - this.at, pos - this.at + len);
   }
@@ -192,7 +192,7 @@ function seekEntries(b, node, segStart) {
  * walks only the short stretch after the last section the index names. Files without an index, and live
  * recordings whose lengths aren't written, are walked from end to end.
  */
-async function topLevel(blob) {
+export async function topLevel(blob) {
   const r = new Reader(blob);
   if (blob.size < 16) throw new FormatError("not mkv");
   await r.bytes(0, Math.min(blob.size, WINDOW));
@@ -212,9 +212,11 @@ async function topLevel(blob) {
 
   const elements = [];
   const seeks = [];
+  let firstCluster = null;
   const done = (truncated) => {
     elements.sort((a, b) => a.start - b.start);
-    return { docType, truncated, elements, reader: r };
+    if (firstCluster === null) firstCluster = elements.find((e) => e.id === ID.Cluster)?.start ?? null;
+    return { docType, truncated, elements, reader: r, segStart, segEnd, firstCluster };
   };
   const readSeekHead = async (el) => {
     if (el.end - el.start > LIMIT) return;
@@ -259,7 +261,7 @@ async function topLevel(blob) {
   const front = await walk(segStart, !seg.unknown);
   if (front.truncated) return done(true);
   if (front.cluster === undefined) return done(false);
-  const firstCluster = front.cluster;
+  firstCluster = front.cluster;
 
   // Follow the index to the sections after the clusters.
   let furthest = -1;

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
 from ...core import journal, naming, report, sanitize
 from ..widgets import Card, Collapsible, Job, button, confirm, hbox, info, label, restyle, start, vbox
 
-PROFILE_ORDER = ["preservation", "clean", "private", "compatibility", "space", "rename", "library"]
+PROFILE_ORDER = ["preservation", "clean", "private", "compatibility", "mp4", "space", "rename", "library"]
 RENAME_DESC = "Tidies messy names and fixes wrong extensions. The files themselves aren't rewritten."
 LIBRARY_DESC = "Names movies as Title (Year) and episodes as Show - S01E02. Nothing is looked up online."
 NAMING = ("rename", "library")  # profiles that only rename or move
@@ -174,7 +174,8 @@ class CleanupPage(QWidget):
         self.o_quality.setToolTip("Lower is better quality and bigger files. 18 looks the same as the original to most "
                                   "people; 24 is a good balance for HEVC.")
         self.o_audio = _combo([("Keep every audio track", "all"), ("Keep only the first track", "first")])
-        self.o_acodec = _combo([("Leave as is", "copy"), ("Convert to AAC when needed", "aac")])
+        self.o_acodec = _combo([("Leave as is", "copy"), ("Convert to AAC when needed", "aac"),
+                                ("Convert to AAC only what the format can't hold", "fit")])
         self.o_subs = _combo([("Keep", "keep"), ("Remove", "drop")])
         self.o_extras = _combo([("Keep", "keep"), ("Remove", "drop")])
         self.o_rename = QCheckBox("Tidy file names")
@@ -322,7 +323,13 @@ class CleanupPage(QWidget):
             self.scope_all.setChecked(True)
         n = len(self._targets())
         lossless = self.profile in NAMING or self.opts.lossless()
-        self.summary.setText(f"{n:,} videos · " + ("no quality loss" if lossless else "re-encodes, so some quality changes"))
+        if lossless:
+            how = "no quality loss"
+        elif self.opts.video == "copy" and self.opts.audio_codec == "fit":
+            how = "picture untouched"
+        else:
+            how = "re-encodes, so some quality changes"
+        self.summary.setText(f"{n:,} videos · " + how)
         self.go_btn.setEnabled(n > 0)
         self.preview_btn.setEnabled(n > 0)
 
@@ -383,8 +390,9 @@ class CleanupPage(QWidget):
         elif self.profile == "library":
             title = "Name movies and shows"
         else:
-            title = sanitize.PROFILES[self.profile][0] + " clean-up"
-        if not self.opts.lossless() and self.profile not in NAMING and not out:
+            title = sanitize.PROFILES[self.profile][0] + ("" if self.profile == "mp4" else " clean-up")
+        mild = self.opts.video == "copy" and self.opts.audio_codec == "fit"  # only sound that can't fit is converted
+        if not self.opts.lossless() and not mild and self.profile not in NAMING and not out:
             if not confirm(self, "Re-encode videos?", f"{len(targets):,} videos will be re-encoded.",
                            "Start", detail="Re-encoding changes the picture slightly and takes a while. Each original "
                            "is set aside, not deleted, so you can undo."):

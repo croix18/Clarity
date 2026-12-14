@@ -45,7 +45,8 @@ class Options:
     quality: int = 20                # lower = better quality, bigger file (CRF scale)
     encoder: str = "auto"            # auto | cpu | qsv | nvenc | amf
     audio: str = "all"               # all | first
-    audio_codec: str = "copy"        # copy | aac (aac converts only what isn't already widely playable)
+    audio_codec: str = "copy"        # copy | aac (converts what isn't widely playable) | fit (converts only what
+                                     # the output container can't hold)
     subtitles: str = "keep"          # keep | drop
     extras: str = "keep"             # keep | drop: cover art, attachments, data/telemetry tracks
     rename: bool = False             # tidy the file name
@@ -69,6 +70,9 @@ PROFILES: dict[str, tuple[str, str, Options]] = {
                         extras="drop", rename=True, keep_file_times=False)),
     "compatibility": ("Compatibility", "Converts older formats to MP4 with H.264 and AAC so everything plays everywhere.",
                       Options(metadata="clean", container="mp4", video="h264", audio_codec="aac", quality=18, rename=True)),
+    "mp4": ("Convert to MP4", "Puts MKV and other videos into MP4 without touching the picture. Sound MP4 can't hold, "
+                              "like DTS, becomes AAC.",
+            Options(metadata="keep", container="mp4", audio_codec="fit", rename=False)),
     "space": ("Space Saver", "Re-encodes to HEVC to shrink big files. Keeps the result only when it saves real space.",
               Options(metadata="clean", video="hevc", audio_codec="aac", quality=24, container="keep")),
 }
@@ -210,6 +214,8 @@ def plan_file(path: str, opts: Options, status: str | None = None, probe: dict |
                 sp.action, sp.reason = "drop", "extra audio track"
             elif opts.audio_codec == "aac" and codec not in WIDE_AUDIO:
                 sp.action, sp.target = "encode", "aac"
+            elif opts.audio_codec == "fit" and opts.container in ("mp4", "mov") and not _fits(opts.container, "audio", codec):
+                sp.action, sp.target = "encode", "aac"
             first_audio_done = first_audio_done or sp.action != "drop"
         elif kind == "subtitle":
             if opts.subtitles == "drop":
@@ -271,8 +277,13 @@ def plan_file(path: str, opts: Options, status: str | None = None, probe: dict |
                 bad = fits_all(out)
                 core = [p for p in bad if p.kind in ("video", "audio")]
             if core:
-                plan.skip = (f"{', '.join(sorted({kept(p).upper() for p in core}))} can't go in "
-                             f"{media.FORMAT_LABEL.get(out, out)} without re-encoding. Choose MKV or a converting profile.")
+                names = ', '.join(sorted({kept(p).upper() for p in core}))
+                if opts.audio_codec == "fit":
+                    plan.skip = (f"The picture is {names}, which can't go in {media.FORMAT_LABEL.get(out, out)} without "
+                                 f"re-encoding. The Compatibility profile converts it.")
+                else:
+                    plan.skip = (f"{names} can't go in {media.FORMAT_LABEL.get(out, out)} without re-encoding. "
+                                 f"Choose MKV or a converting profile.")
                 return plan
         for p in bad:
             if p.kind in ("subtitle", "attachment", "cover", "data") and p.action != "drop":
@@ -285,6 +296,9 @@ def plan_file(path: str, opts: Options, status: str | None = None, probe: dict |
                 p.action, p.target = "convert_text", "mov_text"
             elif out == "mkv" and p.codec == "mov_text":
                 p.action, p.target = "convert_text", "srt"
+    if opts.audio_codec == "fit" and out == src_fmt:
+        plan.skip = f"Already {media.FORMAT_LABEL.get(out, out)}."
+        return plan
     plan.out_fmt = out
     plan.lossless = not any(p.action == "encode" for p in plan.streams)
 
@@ -641,7 +655,7 @@ def clean_files(db: Database, root: str, paths: list[str], opts: Options, profil
     label = batch_label()
     title = PROFILES.get(profile_name, (profile_name,))[0]
     cur = db.execute("INSERT INTO batches(root_id, kind, label, created_at) VALUES (?,?,?,?)",
-                     (root_id, "clean", f"{title} clean-up", time.time()))
+                     (root_id, "clean", title if profile_name == "mp4" else f"{title} clean-up", time.time()))
     batch_id = cur.lastrowid
     results: list[FileResult] = []
     progress = progress or (lambda *a: None)

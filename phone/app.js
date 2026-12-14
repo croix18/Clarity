@@ -1,5 +1,6 @@
 // Clarity for phones: the screen. All work happens in this page; nothing is uploaded.
 import { analyze, clean, summarize, PROFILES, CATEGORY_LABEL } from "./mp4.js";
+import { convertMkv } from "./convert.js";
 
 const $ = (s) => document.querySelector(s);
 const state = { items: [], profile: localStorage.getItem("clarity-profile") || "private", busy: false };
@@ -123,6 +124,45 @@ async function cleanAll() {
   if (todo.length) $("#list").lastElementChild?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
 }
 
+// ---------------------------------------------------------------- MKV to MP4
+
+const canConvert = (item) => item.info?.ok && item.info.kind === "mkv" && !item.converted && !item.convertedTo;
+
+function showConverting(item) {
+  const pct = `${Math.round((item.converting || 0) * 100)}%`;
+  const li = document.querySelector(`.item[data-id="${item.id}"]`);
+  const bar = li?.querySelector(".converting > div");
+  if (bar) bar.style.width = pct;
+  const label = li?.querySelector(".converting-label");
+  if (label) label.textContent = `Converting to MP4… ${pct}`;
+}
+
+async function convertItem(item) {
+  if (item.converting != null || !canConvert(item)) return;
+  item.converting = 0;
+  item.convertError = null;
+  render();
+  await new Promise((r) => setTimeout(r, 30)); // let the screen update
+  try {
+    const res = await convertMkv(item.file, item.file.name, (f) => { item.converting = f; showConverting(item); });
+    const out = new File([res.blob], res.name, { type: "video/mp4", lastModified: Date.now() });
+    const made = {
+      id: nextId++, file: item.file, name: res.name, size: out.size, status: "done", converted: true,
+      out, plan: res.blob.plan, leftOut: res.leftOut, info: { ok: true, findings: [] }, result: { notes: [] },
+    };
+    item.convertedTo = made.id;
+    state.items.splice(state.items.indexOf(item) + 1, 0, made);
+  } catch (e) {
+    item.convertError = e.message || "Couldn't convert it. Your original is unchanged.";
+  }
+  item.converting = null;
+  render();
+}
+
+async function convertAll() {
+  for (const item of state.items.filter(canConvert)) await convertItem(item);
+}
+
 function download(file) {
   const url = URL.createObjectURL(file);
   const a = el("a", { href: url, download: file.name });
@@ -213,6 +253,7 @@ async function share(file) {
 
 function resetResults() {
   for (const i of state.items) {
+    if (i.converted) continue;
     if (i.status === "done" || i.status === "error") {
       i.status = "ready"; i.result = null; i.out = null; i.error = null;
     }
@@ -241,9 +282,28 @@ function findingsBlock(findings, removing, done) {
   return el("details", { class: "found" }, el("summary", {}, chips, CHEVRON()), el("ul", { class: "details" }, rows));
 }
 
+function saveActions(item, li) {
+  const actions = el("div", { class: "item-actions" },
+    el("button", { class: "primary", type: "button", onclick: () => save([item]), disabled: item.saving != null }, item.saved ? "Save again" : "Save"));
+  if (!androidApp() && !isApple() && canShareFiles([item.out])) {
+    actions.append(el("button", { class: "secondary", type: "button", onclick: () => share(item.out) }, "Share"));
+  }
+  li.append(actions);
+  if (item.saving != null) {
+    li.append(el("div", { class: "item-state saving-label" }, `Saving… ${Math.round(item.saving * 100)}%`));
+    const bar = el("div", { class: "progress saving" }, el("div"));
+    bar.firstChild.style.width = `${Math.round(item.saving * 100)}%`;
+    li.append(bar);
+  } else if (item.saved) {
+    li.append(el("div", { class: "item-state ok" }, `Saved to ${item.saved}`));
+  } else if (item.saveError) {
+    li.append(el("div", { class: "item-state error" }, item.saveError));
+  }
+}
+
 function itemView(item) {
   const top = el("div", { class: "item-top" },
-    el("span", { class: "item-name" }, item.file.name), el("span", { class: "item-size" }, size(item.file.size)));
+    el("span", { class: "item-name" }, item.name ?? item.file.name), el("span", { class: "item-size" }, size(item.size ?? item.file.size)));
   const li = el("li", { class: "item", "data-id": item.id }, top);
   const removing = drops();
 
@@ -257,29 +317,30 @@ function itemView(item) {
     else if (!n) li.append(el("div", { class: "item-state" }, "Nothing to remove with this choice."));
     if (item.info.findings.length) li.append(findingsBlock(item.info.findings, removing, false));
     if (item.status === "cleaning") li.append(el("div", { class: "progress" }, el("div")));
+  } else if (item.status === "done" && item.converted) {
+    li.append(el("div", { class: "item-state ok" }, "Converted to MP4"));
+    li.append(el("div", { class: "item-state" }, "Same picture and sound, copied as they are. None of the hidden details came along."));
+    if (item.leftOut.length) li.append(el("div", { class: "item-state" }, `Left out: ${item.leftOut.join(", ")}.`));
   } else if (item.status === "done") {
     li.append(el("div", { class: "item-state ok" }, "Cleaned and checked"));
     li.append(findingsBlock(item.info.findings, removing, true));
     for (const note of item.result.notes) li.append(el("div", { class: "item-state" }, note));
-    const actions = el("div", { class: "item-actions" },
-      el("button", { class: "primary", type: "button", onclick: () => save([item]), disabled: item.saving != null }, item.saved ? "Save again" : "Save"));
-    if (!androidApp() && !isApple() && canShareFiles([item.out])) {
-      actions.append(el("button", { class: "secondary", type: "button", onclick: () => share(item.out) }, "Share"));
-    }
-    li.append(actions);
-    if (item.saving != null) {
-      li.append(el("div", { class: "item-state saving-label" }, `Saving… ${Math.round(item.saving * 100)}%`));
-      const bar = el("div", { class: "progress saving" }, el("div"));
-      bar.firstChild.style.width = `${Math.round(item.saving * 100)}%`;
-      li.append(bar);
-    } else if (item.saved) {
-      li.append(el("div", { class: "item-state ok" }, `Saved to ${item.saved}`));
-    } else if (item.saveError) {
-      li.append(el("div", { class: "item-state error" }, item.saveError));
-    }
   } else if (item.status === "error") {
     li.append(el("div", { class: "item-state error" }, `Not cleaned. ${item.error}`));
     li.append(el("div", { class: "item-state" }, "Your original is unchanged."));
+  }
+  if (item.status === "done") saveActions(item, li);
+  if (item.converting != null) {
+    li.append(el("div", { class: "item-state converting-label" }, `Converting to MP4… ${Math.round(item.converting * 100)}%`));
+    const bar = el("div", { class: "progress saving converting" }, el("div"));
+    bar.firstChild.style.width = `${Math.round(item.converting * 100)}%`;
+    li.append(bar);
+  } else if (item.convertError) {
+    li.append(el("div", { class: "item-state error" }, `Not converted. ${item.convertError}`));
+  } else if (canConvert(item) && (item.status === "ready" || item.status === "done")) {
+    const btn = el("button", { class: "secondary", type: "button", onclick: () => convertItem(item), disabled: state.busy }, "Convert to MP4");
+    const row = li.querySelector(".item-actions");
+    if (row) row.append(btn); else li.append(el("div", { class: "item-actions" }, btn));
   }
   return li;
 }
@@ -309,6 +370,12 @@ function render() {
   saveAll.hidden = done.length < 2 || state.busy;
   saveAll.textContent = `Save all ${done.length}`;
   $("#clear").disabled = state.busy;
+  const convertible = state.items.filter((i) => canConvert(i) && i.convertError == null).length;
+  const convAll = $("#convert-all");
+  const converting = state.items.some((i) => i.converting != null);
+  convAll.hidden = convertible < 2 && !converting;
+  convAll.disabled = state.busy || converting;
+  convAll.textContent = converting ? "Converting…" : `Convert all ${convertible} to MP4`;
 }
 
 // ---------------------------------------------------------------- wiring
@@ -327,6 +394,7 @@ for (const b of document.querySelectorAll(".profiles button")) {
   });
 }
 $("#go").addEventListener("click", cleanAll);
+$("#convert-all").addEventListener("click", convertAll);
 $("#save-all").addEventListener("click", () => save(state.items.filter((i) => i.status === "done")));
 $("#clear").addEventListener("click", () => { state.items = []; render(); });
 $("#theme").addEventListener("click", () => {

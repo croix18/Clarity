@@ -18,7 +18,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$(cd "$HERE/.." && pwd)"
-VERSION="${VERSION:-1.1.0}"
+VERSION="${VERSION:-1.2.0}"
 DL="${DL:-$SRC/build-inputs}"
 PY_NUPKG="${PY_NUPKG:-$DL/winpy/python.nupkg}"
 WHEELS_DIR="${WHEELS_DIR:-$DL/wheels}"

@@ -1,8 +1,8 @@
 // Keeps Clarity working with no connection. It only ever serves Clarity's own files;
 // videos are never sent to it or anywhere else.
-const VERSION = "clarity-phone-1.1.1";
+const VERSION = "clarity-phone-1.2.0";
 const FILES = [
-  "./", "index.html", "styles.css", "app.js", "mp4.js", "mkv.js", "manifest.webmanifest",
+  "./", "index.html", "styles.css", "app.js", "mp4.js", "mkv.js", "convert.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-192.png", "icons/maskable-512.png",
   "icons/apple-touch-icon.png", "icons/favicon.png",
   "fonts/dm-sans-latin-400-normal.woff", "fonts/dm-sans-latin-500-normal.woff",
