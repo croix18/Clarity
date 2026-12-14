@@ -33,9 +33,25 @@ const fake = {
     else if (method === "state") out = { folder: "Download", canUndo: undoable };
     else if (method === "scan") out = undoable ? { folder: "Download", items: [], skipped: scanResult.skipped } : scanResult;
     else if (method === "pickFolder") out = { folder: "Download" };
+    else if (method === "saveCopy") {
+      // Like the app: copy from the original file, following the recipe, reporting progress on the way.
+      const a = JSON.parse(arg);
+      if (fake.noSource) out = { fallback: true };
+      else {
+        const src = readFileSync(P + "test/fixtures/" + a.source.name);
+        assert.equal(src.length, a.source.size);
+        const bits = a.plan.map((p) => (p.bytes != null ? Buffer.from(p.bytes, "base64") : src.subarray(p.from, p.to)));
+        saved[a.name] = Buffer.concat(bits);
+        assert.equal(saved[a.name].length, a.size);
+        fake.mimes[a.name] = a.mime;
+        fake.progressSeen = true;
+        setTimeout(() => w.__clarityProgress(id, 0.5), 1);
+        out = { ok: true, where: "Movies › Clarity" };
+      }
+    }
     setTimeout(() => w.__clarityNative(id, JSON.stringify(out)), 5);
   },
-  begin(name, mime) { saved[name] = []; fake.mimes[name] = mime; return name; },
+  begin(name, mime) { saved[name] = []; fake.mimes[name] = mime; fake.oldWay = true; return name; },
   mimes: {},
   write(id, b64) { saved[id].push(Buffer.from(b64, "base64")); return true; },
   finish(id) { saved[id] = Buffer.concat(saved[id]); return true; },
@@ -122,6 +138,9 @@ await tick(200);
 const out = w.__clarity.state.items[0].out;
 assert.equal(saved["android.mp4"].length, out.size);
 assert.ok(saved["android.mp4"].equals(Buffer.from(await out.arrayBuffer())));
+assert.ok(fake.progressSeen && !fake.oldWay, "saved by the app from the original");
+assert.match(document.querySelector(".item").textContent, /Saved to Movies › Clarity/);
+assert.equal(document.querySelector(".item-actions .primary").textContent, "Save again");
 assert.equal(localStorage.getItem("clarity-tab"), "clean");
 
 // An MKV cleans and saves as an MKV.
@@ -133,7 +152,16 @@ assert.match(mkvItem.textContent, /Cleaned and checked/);
 mkvItem.querySelector(".item-actions .primary").click();
 await tick(200);
 assert.equal(fake.mimes["phone.mkv"], "video/x-matroska");
-assert.equal(saved["phone.mkv"].length, w.__clarity.state.items[0].out.size);
+assert.ok(saved["phone.mkv"].equals(Buffer.from(await w.__clarity.state.items[0].out.arrayBuffer())));
+
+// When the app can't read the original, the page sends the copy itself, and it still matches.
+fake.noSource = true;
+delete saved["phone.mkv"];
+document.querySelector(".item-actions .primary").click();
+await tick(300);
+assert.ok(fake.oldWay);
+assert.ok(saved["phone.mkv"].equals(Buffer.from(await w.__clarity.state.items[0].out.arrayBuffer())));
+assert.match(document.querySelector(".item").textContent, /Saved to Movies › Clarity/);
 
 assert.deepEqual(errors, []);
 console.log("Android page OK");

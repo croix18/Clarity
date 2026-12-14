@@ -110,6 +110,7 @@ async function cleanAll() {
       const res = await clean(item.file, state.profile, item.info);
       item.result = res;
       item.out = new File([res.blob], item.file.name, { type: mimeFor(item.file), lastModified: Date.now() });
+      item.plan = res.blob.plan;
       item.status = "done";
     } catch (e) {
       item.status = "error";
@@ -140,23 +141,58 @@ function toBase64(bytes) {
   return btoa(s);
 }
 
-async function saveOnAndroid(files) {
+// Saving in the Android app. The app copies the cleaned video itself, straight from your original, following the
+// cleaner's recipe (which parts of the original to keep, and the few new bytes in between), so a whole movie
+// never has to pass through the page. Older builds without that get the copy in pieces from the page.
+function showSaving(item) {
+  const bar = document.querySelector(`.item[data-id="${item.id}"] .saving > div`);
+  if (bar) bar.style.width = `${Math.round((item.saving || 0) * 100)}%`;
+  const label = document.querySelector(`.item[data-id="${item.id}"] .saving-label`);
+  if (label) label.textContent = `Saving… ${Math.round((item.saving || 0) * 100)}%`;
+}
+
+async function saveOneOnAndroid(item) {
   const A = window.ClarityAndroid;
-  for (const f of files) {
-    const id = A.begin(f.name, f.type || "video/mp4");
-    let ok = !!id;
-    const CHUNK = 3 * 1024 * 1024;   // a multiple of 3, so each piece is whole in base64
-    for (let at = 0; ok && at < f.size; at += CHUNK) {
-      ok = A.write(id, toBase64(new Uint8Array(await f.slice(at, at + CHUNK).arrayBuffer())));
-    }
-    if (ok) ok = A.finish(id);
-    else if (id) A.abort(id);
-    if (!ok) { alert(`Couldn't save ${f.name}. Your original is unchanged.`); return; }
+  const f = item.out;
+  if (item.plan && typeof window.__clarityCall === "function") {
+    const plan = item.plan.map((p) => (p.bytes ? { bytes: toBase64(p.bytes) } : { from: p.from, to: p.to }));
+    const res = await window.__clarityCall("saveCopy", {
+      name: f.name, mime: f.type || "video/mp4", size: f.size,
+      source: { name: item.file.name, size: item.file.size }, plan,
+    }, (fraction) => { item.saving = fraction; showSaving(item); });
+    if (res.ok) return { ok: true, where: res.where };
+    if (!res.fallback) return { ok: false, error: res.error };
+  }
+  const id = A.begin(f.name, f.type || "video/mp4");
+  let ok = !!id;
+  const CHUNK = 3 * 1024 * 1024;   // a multiple of 3, so each piece is whole in base64
+  for (let at = 0; ok && at < f.size; at += CHUNK) {
+    ok = A.write(id, toBase64(new Uint8Array(await f.slice(at, at + CHUNK).arrayBuffer())));
+    item.saving = Math.min(1, (at + CHUNK) / f.size);
+    showSaving(item);
+  }
+  if (ok) ok = A.finish(id);
+  else if (id) A.abort(id);
+  return ok ? { ok: true, where: "Movies › Clarity" } : { ok: false };
+}
+
+async function saveOnAndroid(items) {
+  for (const item of items) {
+    if (item.saving != null) continue;   // already saving
+    item.saving = 0; item.saved = null; item.saveError = null;
+    render();
+    let res;
+    try { res = await saveOneOnAndroid(item); } catch (e) { res = { ok: false }; }
+    item.saving = null;
+    if (res.ok) item.saved = res.where || "Movies › Clarity";
+    else item.saveError = res.error || "Couldn't save it. Your original is unchanged.";
+    render();
   }
 }
 
-async function save(files) {
-  if (androidApp()) return saveOnAndroid(files);
+async function save(items) {
+  if (androidApp()) return saveOnAndroid(items);
+  const files = items.map((i) => i.out);
   if (isApple() && canShareFiles(files)) {
     try {
       await navigator.share({ files });
@@ -226,11 +262,21 @@ function itemView(item) {
     li.append(findingsBlock(item.info.findings, removing, true));
     for (const note of item.result.notes) li.append(el("div", { class: "item-state" }, note));
     const actions = el("div", { class: "item-actions" },
-      el("button", { class: "primary", type: "button", onclick: () => save([item.out]) }, "Save"));
+      el("button", { class: "primary", type: "button", onclick: () => save([item]), disabled: item.saving != null }, item.saved ? "Save again" : "Save"));
     if (!androidApp() && !isApple() && canShareFiles([item.out])) {
       actions.append(el("button", { class: "secondary", type: "button", onclick: () => share(item.out) }, "Share"));
     }
     li.append(actions);
+    if (item.saving != null) {
+      li.append(el("div", { class: "item-state saving-label" }, `Saving… ${Math.round(item.saving * 100)}%`));
+      const bar = el("div", { class: "progress saving" }, el("div"));
+      bar.firstChild.style.width = `${Math.round(item.saving * 100)}%`;
+      li.append(bar);
+    } else if (item.saved) {
+      li.append(el("div", { class: "item-state ok" }, `Saved to ${item.saved}`));
+    } else if (item.saveError) {
+      li.append(el("div", { class: "item-state error" }, item.saveError));
+    }
   } else if (item.status === "error") {
     li.append(el("div", { class: "item-state error" }, `Not cleaned. ${item.error}`));
     li.append(el("div", { class: "item-state" }, "Your original is unchanged."));
@@ -281,7 +327,7 @@ for (const b of document.querySelectorAll(".profiles button")) {
   });
 }
 $("#go").addEventListener("click", cleanAll);
-$("#save-all").addEventListener("click", () => save(state.items.filter((i) => i.status === "done").map((i) => i.out)));
+$("#save-all").addEventListener("click", () => save(state.items.filter((i) => i.status === "done")));
 $("#clear").addEventListener("click", () => { state.items = []; render(); });
 $("#theme").addEventListener("click", () => {
   const cur = localStorage.getItem("clarity-theme") || "system";

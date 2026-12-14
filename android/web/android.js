@@ -23,11 +23,16 @@
     waiting.delete(id);
     if (done) done(JSON.parse(json));
   };
-  const call = (method, arg = {}) => new Promise((resolve) => {
+  const progress = new Map();
+  window.__clarityProgress = (id, fraction) => progress.get(id)?.(fraction);
+  const call = (method, arg = {}, onProgress = null) => new Promise((resolve) => {
     const id = String(++seq);
-    waiting.set(id, resolve);
+    waiting.set(id, (r) => { progress.delete(id); resolve(r); });
+    if (onProgress) progress.set(id, onProgress);
     A.run(method, JSON.stringify(arg), id);
   });
+  // The Clean screen saves through the app with this.
+  window.__clarityCall = call;
 
   // ------------------------------------------------------------ theme and bars
   const syncBars = () => A.setDark(document.documentElement.dataset.theme === "dark");

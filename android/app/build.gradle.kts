@@ -58,4 +58,5 @@ tasks.named("preBuild") { dependsOn(copyWeb) }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")   // the real org.json, for tests on the computer
 }

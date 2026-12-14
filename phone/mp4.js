@@ -658,15 +658,19 @@ function freeBox16(len) {
 function applyPatches(blob, patches) {
   patches.sort((a, b) => a.start - b.start);
   const parts = [];
+  const plan = [];   // the same copy as a recipe: ranges of the original and new bytes, for saving on the phone
   let pos = 0;
   for (const p of patches) {
     if (p.start < pos) throw new Error("internal: overlapping changes");
-    if (p.start > pos) parts.push(blob.slice(pos, p.start));
+    if (p.start > pos) { parts.push(blob.slice(pos, p.start)); plan.push({ from: pos, to: p.start }); }
     parts.push(p.bytes);
+    plan.push({ bytes: p.bytes });
     pos = p.start + p.bytes.length;
   }
-  if (pos < blob.size) parts.push(blob.slice(pos));
-  return new Blob(parts, { type: blob.type || "video/mp4" });
+  if (pos < blob.size) { parts.push(blob.slice(pos)); plan.push({ from: pos, to: blob.size }); }
+  const out = new Blob(parts, { type: blob.type || "video/mp4" });
+  out.plan = plan;
+  return out;
 }
 
 /** Check the copy before anyone sees it: same size, same picture and sound tables, nothing left. */

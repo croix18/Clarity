@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
     private lateinit var library: Library
+    private lateinit var saver: Saver
     private val worker = Executors.newSingleThreadExecutor()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pickId: String? = null
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         library = Library(this)
+        saver = Saver(this)
 
         root = FrameLayout(this)
         root.setBackgroundColor(if (systemDark()) Color.BLACK else CREAM)
@@ -160,6 +162,7 @@ class MainActivity : Activity() {
                     if (clip != null) Array(clip.itemCount) { clip.getItemAt(it).uri }
                     else data.data?.let { arrayOf(it) }
                 }
+                uris?.forEach { saver.remember(it) }
                 fileCallback?.onReceiveValue(uris)
                 fileCallback = null
             }
@@ -177,6 +180,10 @@ class MainActivity : Activity() {
                 reply(id, JSONObject().put("folder", library.folderName()))
             }
         }
+    }
+
+    private fun progress(id: String, fraction: Double) = runOnUiThread {
+        web.evaluateJavascript("window.__clarityProgress && window.__clarityProgress(${JSONObject.quote(id)}, $fraction)", null)
     }
 
     private fun reply(id: String, result: JSONObject) = runOnUiThread {
@@ -209,6 +216,17 @@ class MainActivity : Activity() {
                         "scan" -> library.scan(JSONObject(arg).optBoolean("arrange", true))
                         "apply" -> library.apply()
                         "undo" -> library.undo()
+                        "saveCopy" -> {
+                            var last = 0L
+                            val r = saver.save(JSONObject(arg)) { f ->
+                                val now = System.currentTimeMillis()
+                                if (now - last >= 200 || f >= 1.0) { last = now; progress(id, f) }
+                            }
+                            if (r.optBoolean("ok")) runOnUiThread {
+                                Toast.makeText(this@MainActivity, "Saved to Movies › Clarity", Toast.LENGTH_SHORT).show()
+                            }
+                            r
+                        }
                         else -> JSONObject().put("error", "Unknown request.")
                     }
                 } catch (e: SecurityException) {
