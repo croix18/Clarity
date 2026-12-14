@@ -129,7 +129,32 @@ function download(file) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+// In the Android app, saving goes straight to Movies › Clarity on the phone.
+const androidApp = () => typeof window.ClarityAndroid === "object" && window.ClarityAndroid !== null;
+
+function toBase64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function saveOnAndroid(files) {
+  const A = window.ClarityAndroid;
+  for (const f of files) {
+    const id = A.begin(f.name, f.type || "video/mp4");
+    let ok = !!id;
+    const CHUNK = 3 * 1024 * 1024;   // a multiple of 3, so each piece is whole in base64
+    for (let at = 0; ok && at < f.size; at += CHUNK) {
+      ok = A.write(id, toBase64(new Uint8Array(await f.slice(at, at + CHUNK).arrayBuffer())));
+    }
+    if (ok) ok = A.finish(id);
+    else if (id) A.abort(id);
+    if (!ok) { alert(`Couldn't save ${f.name}. Your original is unchanged.`); return; }
+  }
+}
+
 async function save(files) {
+  if (androidApp()) return saveOnAndroid(files);
   if (isApple() && canShareFiles(files)) {
     try {
       await navigator.share({ files });
@@ -200,7 +225,7 @@ function itemView(item) {
     for (const note of item.result.notes) li.append(el("div", { class: "item-state" }, note));
     const actions = el("div", { class: "item-actions" },
       el("button", { class: "primary", type: "button", onclick: () => save([item.out]) }, "Save"));
-    if (!isApple() && canShareFiles([item.out])) {
+    if (!androidApp() && !isApple() && canShareFiles([item.out])) {
       actions.append(el("button", { class: "secondary", type: "button", onclick: () => share(item.out) }, "Share"));
     }
     li.append(actions);
@@ -267,7 +292,7 @@ $("#about").addEventListener("click", () => $("#about-sheet").showModal());
 applyTheme();
 render();
 
-if ("serviceWorker" in navigator && isSecureContext) {
+if ("serviceWorker" in navigator && isSecureContext && !androidApp()) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 

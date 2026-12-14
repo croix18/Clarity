@@ -1,0 +1,37 @@
+/* Android app only: the Clean / Names switch and the Names screen. */
+.tabs { display: grid; grid-template-columns: 1fr 1fr; background: var(--sunken); border-radius: 12px; padding: 3px;
+  max-width: 604px; margin: 8px auto 0; }
+.tabs button { border: 0; background: none; min-height: 40px; border-radius: 9px; font-weight: 500; cursor: pointer; }
+@media (max-width: 640px) { .tabs { margin: 8px 18px 0; } }
+.tabs button[aria-selected="true"] { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 600; }
+:root[data-theme="dark"] .tabs button[aria-selected="true"] { background: #2A2A2E; }
+body.android .start { min-height: 55dvh; }
+
+.folder-row { display: flex; align-items: center; gap: 12px; margin: 4px 2px 10px; }
+.folder-name { flex: 1; min-width: 0; font: 400 24px/1.2 var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secondary.small { min-height: 38px; padding: 0 14px; border-radius: 10px; font-size: 15px; }
+.secondary:disabled { opacity: .45; }
+
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; font-weight: 500; cursor: pointer; }
+.switch-row input { appearance: none; -webkit-appearance: none; flex: none; width: 50px; height: 30px; border-radius: 15px;
+  background: var(--border); position: relative; margin: 0; cursor: pointer; transition: background .15s; }
+.switch-row input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
+  background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .15s; }
+.switch-row input:checked { background: var(--accent); }
+.switch-row input:checked::after { transform: translateX(20px); }
+.switch-row input:disabled { opacity: .5; }
+
+.n-status { margin: 2px 2px 12px; font-size: 15px; font-weight: 500; }
+.n-status:empty { display: none; }
+.n-status.error { color: var(--alert); }
+
+.left { margin-top: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 12px 16px; }
+.left > summary { list-style: none; cursor: pointer; display: flex; align-items: center; font-weight: 600; }
+.left > summary::-webkit-details-marker { display: none; }
+.left[open] .chev { transform: rotate(180deg); }
+.left-list { list-style: none; margin: 10px 0 2px; padding: 0; display: grid; gap: 8px; font-size: 15px; }
+.left-list li { display: grid; gap: 1px; }
+.left-list .k { font-weight: 500; overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) { .switch-row input, .switch-row input::after { transition: none; } }

@@ -1,4 +1,4 @@
-"""Name movies and TV episodes the way Jellyfin expects, from what the file and folder names already say.
+"""Name movies and TV episodes in a standard layout, from what the file and folder names already say.
 
 Nothing is looked up online. A file is renamed only when its name (or its folder's) clearly says what it is:
   - an episode marker such as S02E03, 2x03, or "Season 2" folder + "Episode 3", or
@@ -6,7 +6,7 @@ Nothing is looked up online. A file is renamed only when its name (or its folder
     release tags such as 1080p or BluRay, or a folder called Movies or Films.
 Phone and camera names (IMG_0412, VID_20240812_101500, GOPR0001...) are never treated as movies or shows.
 
-Jellyfin layout:
+Layout:
   Movies/Title (Year)/Title (Year).ext
   Shows/Show Name/Season 02/Show Name - S02E03 - Episode Title.ext
 """
@@ -301,7 +301,7 @@ def plan(path: str, root: str, arrange: bool = True) -> tuple[str | None, str]:
 
 
 def organize(db, root: str, targets: list[str], arrange: bool = True):
-    """Rename (and with arrange, move) movies and episodes into a Jellyfin layout, subtitles alongside.
+    """Rename (and with arrange, move) movies and episodes into the standard layout, subtitles alongside.
     Journaled as one batch, so Undo puts every file and folder back."""
     from .sanitize import rename_files
     items, subs = [], {}

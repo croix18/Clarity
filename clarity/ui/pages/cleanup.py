@@ -15,7 +15,7 @@ from ..widgets import Card, Collapsible, Job, button, confirm, hbox, info, label
 
 PROFILE_ORDER = ["preservation", "clean", "private", "compatibility", "space", "rename", "library"]
 RENAME_DESC = "Tidies messy names and fixes wrong extensions. The files themselves aren't rewritten."
-LIBRARY_DESC = "Names movies and episodes the way Jellyfin expects. Nothing is looked up online."
+LIBRARY_DESC = "Names movies as Title (Year) and episodes as Show - S01E02. Nothing is looked up online."
 NAMING = ("rename", "library")  # profiles that only rename or move
 
 

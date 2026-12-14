@@ -1,4 +1,4 @@
-"""Reading movie and episode names offline, and moving them into a Jellyfin layout with undo."""
+"""Reading movie and episode names offline, and moving them into the standard layout with undo."""
 import os
 import shutil
 
