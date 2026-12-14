@@ -14,7 +14,7 @@ const fx = join(here, "fixtures");
 const work = mkdtempSync(join(tmpdir(), "clarity-phone-"));
 
 before(() => {
-  if (!existsSync(join(fx, "live.webm"))) execFileSync(join(here, "make-fixtures.sh"), { stdio: "ignore" });
+  if (!existsSync(join(fx, "long.mkv"))) execFileSync(join(here, "make-fixtures.sh"), { stdio: "ignore" });
 });
 
 const open = (name) => openAsBlob(join(fx, name));

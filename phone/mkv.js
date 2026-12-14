@@ -136,27 +136,67 @@ function fixCrcs(b, node) {
 // ------------------------------------------------------------------------------------------------
 // Reading a large file a window at a time
 
+const WINDOW = 1 << 20;
+
+/**
+ * Reads parts of the file. A movie can be gigabytes, so it is never read whole: the start comes in one
+ * 1 MB read, and a jump elsewhere reads only the few bytes it needs.
+ */
 class Reader {
-  constructor(blob) { this.blob = blob; this.at = 0; this.buf = new Uint8Array(0); }
+  constructor(blob) { this.blob = blob; this.at = 0; this.buf = new Uint8Array(0); this.reads = 0; }
+  async load(pos, len) {
+    this.reads++;
+    return new Uint8Array(await this.blob.slice(pos, Math.min(this.blob.size, pos + len)).arrayBuffer());
+  }
+  has(pos, len) { return pos >= this.at && pos + len <= this.at + this.buf.length; }
+  /** len bytes at pos, kept in the 1 MB window (for reading forward through one area). */
   async bytes(pos, len) {
-    if (pos < this.at || pos + len > this.at + this.buf.length) {
-      const want = Math.max(len, 1 << 20);
+    if (!this.has(pos, len)) {
       this.at = pos;
-      this.buf = new Uint8Array(await this.blob.slice(pos, Math.min(this.blob.size, pos + want)).arrayBuffer());
+      this.buf = await this.load(pos, Math.max(len, WINDOW));
     }
     return this.buf.subarray(pos - this.at, pos - this.at + len);
   }
-  async header(pos) {
-    const b = await this.bytes(pos, Math.min(12, this.blob.size - pos));
+  /** len bytes at pos, read on their own when they aren't in the window already. */
+  async peek(pos, len) {
+    if (this.has(pos, len)) return this.buf.subarray(pos - this.at, pos - this.at + len);
+    return this.load(pos, len);
+  }
+  /** The element header at pos. wide moves the window there, for walking through a run of small elements. */
+  async header(pos, wide = false) {
+    const len = Math.min(12, this.blob.size - pos);
+    if (len <= 0) return null;
+    const b = wide ? await this.bytes(pos, len) : await this.peek(pos, len);
     return header(b, 0);
   }
 }
 
-/** The top of the file: the EBML header and the segment's own elements, without loading clusters. */
+/** Where a SeekHead says each section is, as positions in the file. */
+function seekEntries(b, node, segStart) {
+  const out = [];
+  for (const seek of children(b, node.data, node.end)) {
+    if (seek.id !== 0x4dbb) continue;
+    const parts = children(b, seek.data, seek.end);
+    const idNode = parts.find((p) => p.id === 0x53ab);
+    const posNode = parts.find((p) => p.id === 0x53ac);
+    if (!idNode || !posNode) continue;
+    out.push({ id: uint(b, idNode), pos: segStart + uint(b, posNode) });
+  }
+  return out;
+}
+
+/**
+ * The top of the file: the EBML header and the segment's own elements, without loading clusters.
+ * The details sit before the first cluster, or after the last one, where the file's own index (its SeekHead)
+ * points to them. So the reader walks up to the first cluster, follows the index past the clusters, and
+ * walks only the short stretch after the last section the index names. Files without an index, and live
+ * recordings whose lengths aren't written, are walked from end to end.
+ */
 async function topLevel(blob) {
   const r = new Reader(blob);
   if (blob.size < 16) throw new FormatError("not mkv");
-  const h0 = await r.header(0);
+  await r.bytes(0, Math.min(blob.size, WINDOW));
+  const h0 = await r.header(0, true);
   if (!h0 || h0.id !== ID.EBML || h0.unknown) throw new FormatError("not mkv");
   const ebml = await r.bytes(0, h0.hlen + h0.size);
   const doc = children(ebml, h0.hlen, ebml.length).find((n) => n.id === ID.DocType);
@@ -164,40 +204,83 @@ async function topLevel(blob) {
   if (docType !== "matroska" && docType !== "webm") throw new FormatError("not mkv");
 
   let pos = h0.hlen + h0.size;
-  const seg = await r.header(pos);
+  const seg = await r.header(pos, true);
   if (!seg || seg.id !== ID.Segment) throw new FormatError("not mkv");
   const segStart = pos + seg.hlen;
   const segEnd = seg.unknown ? blob.size : segStart + seg.size;
   if (segEnd > blob.size) return { docType, truncated: true, elements: [] };
 
   const elements = [];
-  pos = segStart;
-  while (pos < segEnd) {
-    if (segEnd - pos < 2) break;
-    const h = await r.header(pos);
-    if (!h) throw new FormatError("damaged");
-    if (h.id === ID.EBML) break;          // a second segment follows; only the first is read
-    if (h.unknown) {
-      if (h.id !== ID.Cluster) throw new FormatError("damaged");
-      // A live recording: the cluster's length isn't written, so walk its blocks to find its end.
-      let p = pos + h.hlen;
-      while (p < segEnd) {
-        const c = await r.header(p);
-        if (!c || c.unknown) throw new FormatError("damaged");
-        if (LEVEL1.has(c.id) && c.id !== ID.Void && c.id !== ID.CRC) break;
-        p += c.hlen + c.size;
+  const seeks = [];
+  const done = (truncated) => {
+    elements.sort((a, b) => a.start - b.start);
+    return { docType, truncated, elements, reader: r };
+  };
+  const readSeekHead = async (el) => {
+    if (el.end - el.start > LIMIT) return;
+    const b = await r.peek(el.start, el.end - el.start);
+    try { seeks.push(...seekEntries(b, { start: 0, data: el.data - el.start, end: b.length }, segStart)); } catch { /* an unreadable index is ignored; the walk still works */ }
+  };
+
+  // Walk forward from pos. With stopAtCluster, stop at the first cluster and return its position.
+  const walk = async (from, stopAtCluster) => {
+    let p = from;
+    while (p < segEnd) {
+      if (segEnd - p < 2) break;
+      const h = await r.header(p, p < WINDOW);
+      if (!h) throw new FormatError("damaged");
+      if (h.id === ID.EBML) break;          // a second segment follows; only the first is read
+      if (h.id === ID.Cluster && stopAtCluster) return { cluster: p };
+      if (h.unknown) {
+        if (h.id !== ID.Cluster) throw new FormatError("damaged");
+        // A live recording: the cluster's length isn't written, so walk its blocks to find its end.
+        let q = p + h.hlen;
+        while (q < segEnd) {
+          const c = await r.header(q, true);
+          if (!c || c.unknown) throw new FormatError("damaged");
+          if (LEVEL1.has(c.id) && c.id !== ID.Void && c.id !== ID.CRC) break;
+          q += c.hlen + c.size;
+        }
+        if (q > segEnd) return { truncated: true };
+        elements.push({ id: h.id, start: p, data: p + h.hlen, end: q });
+        p = q;
+        continue;
       }
-      if (p > segEnd) return { docType, truncated: true, elements };
-      elements.push({ id: h.id, start: pos, data: pos + h.hlen, end: p });
-      pos = p;
-      continue;
+      const end = p + h.hlen + h.size;
+      if (end > segEnd) return { truncated: true };
+      const el = { id: h.id, start: p, data: p + h.hlen, end };
+      elements.push(el);
+      if (h.id === ID.SeekHead) await readSeekHead(el);
+      p = end;
     }
-    const end = pos + h.hlen + h.size;
-    if (end > segEnd) return { docType, truncated: true, elements };
-    elements.push({ id: h.id, start: pos, data: pos + h.hlen, end });
-    pos = end;
+    return {};
+  };
+
+  const front = await walk(segStart, !seg.unknown);
+  if (front.truncated) return done(true);
+  if (front.cluster === undefined) return done(false);
+  const firstCluster = front.cluster;
+
+  // Follow the index to the sections after the clusters.
+  let furthest = -1;
+  const visited = new Set();
+  for (let i = 0; i < seeks.length; i++) {
+    const p = seeks[i].pos;
+    if (p <= firstCluster || visited.has(p) || p >= segEnd) continue;
+    visited.add(p);
+    const h = await r.header(p);
+    // An index entry that doesn't point at what it says is ignored.
+    if (!h || h.unknown || h.id !== seeks[i].id || h.id === ID.Cluster || !LEVEL1.has(h.id)) continue;
+    const end = p + h.hlen + h.size;
+    if (end > segEnd) return done(true);
+    const el = { id: h.id, start: p, data: p + h.hlen, end };
+    elements.push(el);
+    if (h.id === ID.SeekHead) await readSeekHead(el);
+    furthest = Math.max(furthest, end);
   }
-  return { docType, truncated: false, elements, reader: r };
+  // With nothing indexed past the clusters, walk the clusters themselves (header reads only).
+  const tail = await walk(furthest > firstCluster ? furthest : firstCluster, false);
+  return done(!!tail.truncated);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -419,8 +502,8 @@ export async function cleanMkv(blob, drop, info) {
   const left = after.findings.filter((f) => drop.has(f.category));
   if (left.length) throw new Error(`Couldn't remove: ${left.map((f) => f.label).join(", ")}.`);
   if (after.tracksKey !== info.tracksKey) throw new Error("The picture or sound settings changed, so the copy wasn't kept.");
-  const clusters = (i) => i.top.elements.filter((e) => e.id === ID.Cluster).map((e) => `${e.start}-${e.end}`).join(",");
-  if (clusters(after) !== clusters(info)) throw new Error("The copy's layout changed.");
+  const layout = (i) => i.top.elements.map((e) => `${e.id}@${e.start}-${e.end}`).join(",");
+  if (layout(after) !== layout(info)) throw new Error("The copy's layout changed.");
   return { blob: out, removed: info.findings.filter((f) => drop.has(f.category)), kept: after.findings, notes: [] };
 }
 

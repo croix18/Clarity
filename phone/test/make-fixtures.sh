@@ -72,6 +72,12 @@ ffmpeg -loglevel error -y -i phone.mkv -c copy -attach cover.jpg \
 ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=160x120:rate=15:duration=2" -c:v libvpx -b:v 200k \
   -metadata title="Live" -metadata location="+40.7484-073.9857/" -live 1 -f webm live.webm
 
+# 9. A long MKV with thousands of clusters and its tags at the end, as ffmpeg writes a movie.
+#    Reading its details must not mean reading the whole file.
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=160x120:rate=5:duration=300" -c:v libx264 -preset ultrafast -b:v 400k \
+  -metadata title="Long one" -metadata ARTIST="Sam Rivera" -metadata:s:v:0 title="Pixel camera" \
+  -cluster_time_limit 100 long.mkv
+
 # 5. Not a video at all.
 printf 'hello, not a video' > notes.txt
 ls -l

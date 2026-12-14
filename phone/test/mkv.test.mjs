@@ -15,7 +15,7 @@ const fx = join(here, "fixtures");
 const work = mkdtempSync(join(tmpdir(), "clarity-mkv-"));
 
 before(() => {
-  if (!existsSync(join(fx, "live.webm"))) execFileSync(join(here, "make-fixtures.sh"), { stdio: "ignore" });
+  if (!existsSync(join(fx, "long.mkv"))) execFileSync(join(here, "make-fixtures.sh"), { stdio: "ignore" });
 });
 
 const open = (name) => openAsBlob(join(fx, name));
@@ -142,4 +142,30 @@ test("a damaged MKV is refused, not cleaned", async () => {
   const cut = new Blob([b.subarray(0, Math.floor(b.length / 2))]);
   const info = await analyze(cut);
   assert.equal(info.ok, false);
+});
+
+test("a long MKV loads by reading only its details, not the whole movie", async () => {
+  const real = await open("long.mkv");
+  let reads = 0, bytes = 0;
+  const counted = {
+    size: real.size, type: real.type,
+    slice(a, b) { const s = real.slice(a, b); reads++; bytes += s.size; return s; },
+  };
+  const info = await analyze(counted);
+  assert.equal(info.ok, true);
+  const packets = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v", "-count_packets",
+    "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", join(fx, "long.mkv")]).toString().trim();
+  assert.ok(Number(packets) > 1000, "the sample should be long");
+  assert.ok(reads < 30, `${reads} reads`);
+  assert.ok(bytes < 3 * 1024 * 1024, `${bytes} bytes read of ${real.size}`);
+  const labels = info.findings.map((f) => `${f.label}=${f.value}`);
+  assert.ok(labels.some((l) => l.includes("Sam Rivera")), "finds the tag at the end of the file");
+  assert.ok(labels.some((l) => l.includes("Long one")), "finds the title");
+
+  const { res, out, inSize } = await cleanTo("long.mkv", "private");
+  assert.equal(res.blob.size, inSize);
+  assert.equal(crcs(out).bad, 0);
+  const text = readFileSync(out).toString("latin1");
+  for (const s of ["Sam Rivera", "Long one", "Pixel camera", "Lavf"]) assert.ok(!text.includes(s), `${s} left in`);
+  assert.equal(frames(out, ["0:v"]), frames(join(fx, "long.mkv"), ["0:v"]));
 });
