@@ -70,6 +70,8 @@ const toRemove = (item) => item.info.findings.filter((f) => drops().has(f.catego
 
 function mimeFor(file) {
   if (file.type) return file.type;
+  if (/\.mkv$/i.test(file.name)) return "video/x-matroska";
+  if (/\.webm$/i.test(file.name)) return "video/webm";
   return /\.mov$/i.test(file.name) ? "video/quicktime" : /\.3gp$/i.test(file.name) ? "video/3gpp" : "video/mp4";
 }
 

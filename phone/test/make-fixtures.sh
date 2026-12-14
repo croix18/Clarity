@@ -57,6 +57,21 @@ open(p, 'wb').write(b)
 assert n, 'no text handler found'
 PY
 
+# 6. MKV made from the Android-style video: tags, a title, track names, a date, the program that wrote it.
+ffmpeg -loglevel error -y -i android.mp4 -c copy -map_metadata 0 \
+  -metadata title="Park" -metadata DATE_RECORDED="2024-08-12" -metadata ARTIST="Sam Rivera" -metadata COMMENT="first try" \
+  -metadata:s:v:0 title="Pixel camera" -metadata:s:a:0 title="Mic" -metadata:s:v:0 ENCODER="Google Pixel 8" \
+  phone.mkv
+
+# 7. The same with a cover picture attached (each section carries a CRC-32, as ffmpeg writes them).
+ffmpeg -loglevel error -y -f lavfi -i color=red:s=64x64 -frames:v 1 cover.jpg
+ffmpeg -loglevel error -y -i phone.mkv -c copy -attach cover.jpg \
+  -metadata:s:t:0 mimetype=image/jpeg -metadata:s:t:0 filename=cover.jpg cover.mkv
+
+# 8. A live WebM recording: clusters with no length written.
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=160x120:rate=15:duration=2" -c:v libvpx -b:v 200k \
+  -metadata title="Live" -metadata location="+40.7484-073.9857/" -live 1 -f webm live.webm
+
 # 5. Not a video at all.
 printf 'hello, not a video' > notes.txt
 ls -l

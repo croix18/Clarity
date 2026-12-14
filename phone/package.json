@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "fixtures": "test/make-fixtures.sh",
-    "test": "node --test test/mp4.test.mjs && node test/ui.test.mjs && node test/android.test.mjs"
+    "test": "node --test --test-concurrency=1 test/mp4.test.mjs test/mkv.test.mjs && node test/ui.test.mjs && node test/android.test.mjs"
   },
   "devDependencies": {
     "jsdom": "^26.0.0"

@@ -14,7 +14,7 @@ const fx = join(here, "fixtures");
 const work = mkdtempSync(join(tmpdir(), "clarity-phone-"));
 
 before(() => {
-  if (!existsSync(join(fx, "gpstrack.mp4"))) execFileSync(join(here, "make-fixtures.sh"), { stdio: "ignore" });
+  if (!existsSync(join(fx, "live.webm"))) execFileSync(join(here, "make-fixtures.sh"), { stdio: "ignore" });
 });
 
 const open = (name) => openAsBlob(join(fx, name));
@@ -70,7 +70,7 @@ test("finds the planted details", async () => {
 test("turns away files it can't clean", async () => {
   const info = await analyze(await open("notes.txt"));
   assert.equal(info.ok, false);
-  assert.match(info.error, /MP4, MOV or 3GP/);
+  assert.match(info.error, /MP4, MOV, 3GP, MKV or WebM/);
   const half = (await open("android.mp4")).slice(0, 60000);
   const cut = await analyze(half);
   assert.equal(cut.ok, false);

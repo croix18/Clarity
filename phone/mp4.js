@@ -1,6 +1,6 @@
 // Clarity for phones: the cleaning engine.
 //
-// Reads an MP4 / MOV / 3GP video (the formats phones record), finds the details stored inside it
+// Reads an MP4 / MOV / 3GP video (the formats phones record; MKV and WebM are handled in mkv.js), finds the details stored inside it
 // (location, device, owner, dates, titles) and writes a copy without the ones the chosen profile
 // removes. The picture and sound are never decoded or re-encoded: the new file is the original's
 // bytes with the metadata rewritten, so it plays exactly as before.
@@ -15,6 +15,8 @@
 //   into memory. The original is never changed.
 //
 // No DOM, no network: this module runs the same in the browser and in Node (for the tests).
+
+import { analyzeMkv, cleanMkv, isMatroska } from "./mkv.js";
 
 export const PROFILES = {
   private: {
@@ -287,11 +289,12 @@ const METADATA_HANDLERS = new Set(["meta", "camm", "gpmd"]);
  * findings is what the app shows: one line per detail found.
  */
 export async function analyze(blob) {
+  if (await isMatroska(blob)) return analyzeMkv(blob);
   let top;
   try {
     top = await topLevel(blob);
   } catch (e) {
-    return { ok: false, error: e instanceof FormatError ? "Not a video this can clean (MP4, MOV or 3GP only)." : String(e) };
+    return { ok: false, error: e instanceof FormatError ? "Not a video this can clean (MP4, MOV, 3GP, MKV or WebM only)." : String(e) };
   }
   const moovBox = top.find((b) => b.type === "moov");
   if (!moovBox || moovBox.truncated) {
@@ -496,6 +499,7 @@ export async function clean(blob, profile, info = null) {
   info = info || (await analyze(blob));
   if (!info.ok) throw new Error(info.error);
   const drop = new Set(PROFILES[profile].remove);
+  if (info.kind === "mkv") return cleanMkv(blob, drop, info);
   const { moov, moovBox, top } = info;
   const notes = [];
   const zeroRanges = [];

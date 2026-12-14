@@ -16,6 +16,8 @@ These match the Windows app's profiles of the same names. Compatibility and Spac
 
 `mp4.js` reads the MP4 / MOV / 3GP structure directly. It rebuilds the index (`moov`) without the removed details and pads it back to its original length, so the picture and sound bytes keep their exact positions and are never touched. Details stored outside the index (XMP packets, the samples of a location or motion track) are overwritten with zeros. The copy is built from slices of the original file, so even a long video isn't loaded into memory.
 
+`mkv.js` does the same for MKV and WebM. Each detail (the title, the date, the programs that wrote the file, track names, tags, attached pictures) is turned into an EBML Void element of exactly the same length with its bytes zeroed, so nothing moves and the clusters, cues and seek index stay correct. Any CRC-32 in a changed section is worked out again.
+
 Before a copy is offered, the app reads it back and checks that it is the same size, that nothing the profile removes is left, and that every picture and sound table is byte-for-byte unchanged. If any check fails, no copy is offered and the original is untouched either way.
 
 Saving: on iPhone, Save opens the share sheet (choose Save Video). On Android, Save downloads the file, and Share is there too.

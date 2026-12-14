@@ -35,7 +35,8 @@ const fake = {
     else if (method === "pickFolder") out = { folder: "Download" };
     setTimeout(() => w.__clarityNative(id, JSON.stringify(out)), 5);
   },
-  begin(name) { saved[name] = []; return name; },
+  begin(name, mime) { saved[name] = []; fake.mimes[name] = mime; return name; },
+  mimes: {},
   write(id, b64) { saved[id].push(Buffer.from(b64, "base64")); return true; },
   finish(id) { saved[id] = Buffer.concat(saved[id]); return true; },
   abort() {},
@@ -122,6 +123,17 @@ const out = w.__clarity.state.items[0].out;
 assert.equal(saved["android.mp4"].length, out.size);
 assert.ok(saved["android.mp4"].equals(Buffer.from(await out.arrayBuffer())));
 assert.equal(localStorage.getItem("clarity-tab"), "clean");
+
+// An MKV cleans and saves as an MKV.
+$("#clear").click();
+await addFiles([new File([await openAsBlob(P + "test/fixtures/phone.mkv")], "phone.mkv", { type: "" })]);
+await cleanAll();
+const mkvItem = document.querySelector(".item");
+assert.match(mkvItem.textContent, /Cleaned and checked/);
+mkvItem.querySelector(".item-actions .primary").click();
+await tick(200);
+assert.equal(fake.mimes["phone.mkv"], "video/x-matroska");
+assert.equal(saved["phone.mkv"].length, w.__clarity.state.items[0].out.size);
 
 assert.deepEqual(errors, []);
 console.log("Android page OK");
